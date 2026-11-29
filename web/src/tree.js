@@ -1,5 +1,5 @@
 // web/src/tree.js
-import { $, $$, esc, api, apiPost, apiPostJson, S } from './state.js';
+import { $, $$, esc, api, apiPost, apiPostJson, S, doc_ } from './state.js';
 import { openFile } from './tabs.js';
 import { syncDiffView, focusDiffScope, isFileViewed } from './diff.js';
 import { showToast, copyToClipboard } from './ui.js';
@@ -269,17 +269,20 @@ export async function revealDir(dir) {
   if (last) last.scrollIntoView({ block: 'center' });
 }
 
-export async function revealFile(path) {
-  if (!path) return;
+export async function revealFile(path, isCurrent = () => true) {
+  if (!path) return false;
   path = path.replace(/^\/+/, '');
   const idx = path.lastIndexOf('/');
   if (idx > 0) await revealDir(path.slice(0, idx));
+  if (!isCurrent()) return false;
   const row = treeEl.querySelector('[data-file="' + CSS.escape(path) + '"]');
   if (row) {
     $$('.tr.sel', treeEl).forEach(x => x.classList.remove('sel'));
     row.classList.add('sel');
     row.scrollIntoView({ block: 'center' });
+    return true;
   }
+  return false;
 }
 
 export async function expandDirtyDirs(container = treeEl, version = expansionVersion, seen = new Set()) {
@@ -608,6 +611,16 @@ export function initTree() {
     addEventListener('blur', closeTreeMenu);
     document.addEventListener('scroll', closeTreeMenu, true);
   }
+
+  $('#btn-reveal-file')?.addEventListener('click', async () => {
+    const d = doc_();
+    if (!d?.path) { showToast('!', 'Open a file to reveal it in Explorer'); return; }
+    // The active file may be hidden by the changed-only filter.
+    await setSidebarMode('files');
+    if (doc_() !== d) return;
+    const found = await revealFile(d.path, () => doc_() === d);
+    if (!found && doc_() === d) showToast('!', 'File is not in the workspace tree');
+  });
 
   $('#btn-collapse-tree')?.addEventListener('click', () => {
     collapseAllDirs();
