@@ -246,21 +246,22 @@ export async function revealDir(dir) {
     const p = parts.slice(0, i + 1).join('/');
     const row = treeEl.querySelector('[data-dir="' + CSS.escape(p) + '"]');
     if (!row) break;
-    if (!row.classList.contains('open')) {
-      row.classList.add('open');
-      const kids = treeEl.querySelector('[data-kids="' + CSS.escape(p) + '"]');
-      if (kids) {
-        kids.classList.add('open');
-        openDirs.add(p);
-        const loaded = await drawTree(p, kids, p.split('/').length, isCurrent);
-        if (!isCurrent()) return;
-        if (loaded) kids.dataset.loaded = '1';
-        else {
-          row.classList.remove('open');
-          kids.classList.remove('open');
-          openDirs.delete(p);
-          break;
-        }
+    const kids = treeEl.querySelector('[data-kids="' + CSS.escape(p) + '"]');
+    if (!kids) break;
+    row.classList.add('open');
+    kids.classList.add('open');
+    openDirs.add(p);
+    // An earlier expansion can be cancelled after marking the folder open but
+    // before its children arrive. An open row alone does not mean it is loaded.
+    if (!kids.dataset.loaded) {
+      const loaded = await drawTree(p, kids, p.split('/').length, isCurrent);
+      if (!isCurrent()) return;
+      if (loaded) kids.dataset.loaded = '1';
+      else {
+        row.classList.remove('open');
+        kids.classList.remove('open');
+        openDirs.delete(p);
+        break;
       }
     }
   }
