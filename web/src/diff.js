@@ -558,11 +558,11 @@ async function applyHunkAction(d, hunk, action) {
       action,
     });
     const labels = { stage: 'Staged hunk', unstage: 'Unstaged hunk', discard: 'Discarded hunk' };
-    showToast(labels[action] || 'Applied hunk', 'success', 2000);
+    showToast('✓', labels[action] || 'Applied hunk', 2000);
     d.diffScroll = diffview.scrollTop;
     syncDiffView(true);
   } catch (e) {
-    showToast('Hunk ' + action + ' failed: ' + e.message, 'error', 4000);
+    showToast('!', 'Hunk ' + action + ' failed: ' + e.message, 4000);
   }
 }
 
@@ -570,7 +570,7 @@ async function expandHunkContext(d, hunk) {
   if (!d || !hunk || !hunk.rows?.length) return;
   try {
     if (!d.fullFileLines || !d.fullFileRaw) {
-      const j = await api('/api/file', { path: d.path, raw: '1', ref: d.diffRef || '' });
+      const j = await api('/api/file', { path: d.path, raw: '1', ref: d.diffRef || '', start: 0, count: 1000000 });
       d.fullFileLines = j.lines || [];
       d.fullFileRaw = j.raw || [];
     }

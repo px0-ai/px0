@@ -314,7 +314,7 @@ export function thrMd(src) {
           } else {
             if (listStack[listStack.length - 1].type !== type) {
               const popped = listStack.pop();
-              html += `</li></${popped.type}><${type}>`;
+              html += `</li></${popped.type}><${type}><li class="${taskInput ? 'thr-task-item' : ''}">` + taskInput + thrInline(itemText);
               listStack.push({ type, indent });
             } else {
               html += `</li><li class="${taskInput ? 'thr-task-item' : ''}">` + taskInput + thrInline(itemText);
@@ -805,7 +805,7 @@ export function initThreads() {
           thr.cur = updated;
           thrRenderState();
           reloadWorkspace(null, 'Reverted turn #' + turnId);
-          showToast('Reverted turn #' + turnId, 'success', 2500);
+          showToast('✓', 'Reverted turn #' + turnId, 2500);
         })
         .catch(err => {
           rev.disabled = false;

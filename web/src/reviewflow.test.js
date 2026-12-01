@@ -59,6 +59,7 @@ globalThis.window = globalThis;
 globalThis.location = { href: 'http://localhost:7777/' };
 
 const { getMode, setMode, getLayout, setLayout } = await import('./reviewflow.js');
+const { thrMd } = await import('./thread.js');
 
 test('defaults to code mode', () => {
   assert.equal(getMode(), 'code');
@@ -83,4 +84,22 @@ test('toggles between vertical and horizontal review layout', () => {
   setLayout('vertical');
   assert.equal(getLayout(), 'vertical');
   assert.equal(reviewView.classList.contains('layout-vertical'), true);
+});
+
+test('renders active stage definition and stage count badge when no run is active', () => {
+  setMode('review');
+  const titleEl = document.querySelector('#review-stage-title');
+  const qEl = document.querySelector('#review-question-text');
+  const badgeEl = document.querySelector('#review-stages-count-badge');
+  assert.equal(titleEl.textContent, 'What this PR does');
+  assert.ok(qEl.textContent.includes('What does this PR do'));
+  assert.equal(badgeEl.textContent, '4');
+  setMode('code');
+});
+
+test('thrMd preserves first item when switching between ul and ol at same indent', () => {
+  const html = thrMd('- bullet one\n1. numbered one\n- bullet two');
+  assert.ok(html.includes('<ul><li class="">bullet one</li></ul>'), `missing ul item: ${html}`);
+  assert.ok(html.includes('<ol><li class="">numbered one</li></ol>'), `missing ol item: ${html}`);
+  assert.ok(html.includes('<ul><li class="">bullet two</li></ul>'), `missing second ul item: ${html}`);
 });

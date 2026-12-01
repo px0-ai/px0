@@ -5,7 +5,7 @@ import { showToast } from './ui.js';
 let walkthroughData = null;
 let activeFilter = 'all'; // 'all' | 'fastReturns' | 'edgeCases' | 'coreLogic'
 let activeSubTab = 'walkthrough'; // 'walkthrough' | 'stages'
-let viewedFiles = new Set();
+let walkthroughViewedFiles = new Set();
 let observer = null;
 let isProgrammaticScroll = false;
 let scrollTimeout = null;
@@ -84,7 +84,7 @@ export async function loadReviewWalkthrough(showFeedback = false) {
   const rightContent = $('#review-diff-content');
 
   if (showFeedback && showToast) {
-    showToast('Refreshing walkthrough & diff...', 1500);
+    showToast('Walkthrough', 'Refreshing walkthrough & diff...', 1500);
   }
 
   if (leftContent && (!walkthroughData || showFeedback)) {
@@ -99,7 +99,7 @@ export async function loadReviewWalkthrough(showFeedback = false) {
     walkthroughData = data;
     renderWalkthroughView(data);
     if (showFeedback && showToast) {
-      showToast(`Walkthrough updated: ${data.totalFiles || 0} files analyzed.`, 2000);
+      showToast('Walkthrough', `Updated: ${data.totalFiles || 0} files analyzed.`, 2000);
     }
   } catch (err) {
     // In headless test environments without an active HTTP server, ignore network errors
@@ -150,7 +150,7 @@ function renderWalkthroughView(data) {
   if (countCore) countCore.textContent = totalCore;
 
   if (statHeading) {
-    statHeading.innerHTML = `<strong>${totalFiles}</strong> files &middot; <span class="diff-stat-add">+${additions}</span> <span class="diff-stat-del">-${deletions}</span> &middot; ${data.baseRef || 'HEAD'} &rarr; ${data.headRef || 'now'}`;
+    statHeading.innerHTML = `<strong>${totalFiles}</strong> files &middot; <span class="diff-stat-add">+${additions}</span> <span class="diff-stat-del">-${deletions}</span> &middot; ${esc(data.baseRef || 'HEAD')} &rarr; ${esc(data.headRef || 'now')}`;
   }
 
   // Quick navigation chips for files
@@ -196,6 +196,9 @@ function renderWalkthroughView(data) {
   // Render Right Pane: Multi-file Diff with Sticky Headers
   renderDiffBlocks(files);
 
+  // Re-apply active insight filter after re-render
+  applyWalkthroughFilter();
+
   // Set up Scrollytelling Synchronization via IntersectionObserver
   setupScrollSynchronization();
 }
@@ -208,6 +211,9 @@ function renderUnderstandingCards(files) {
   files.forEach((file) => {
     const card = document.createElement('article');
     card.className = 'review-file-card';
+    if (walkthroughViewedFiles.has(file.path)) {
+      card.classList.add('is-viewed');
+    }
     card.id = `card-file-${sanitizeId(file.path)}`;
     card.dataset.filePath = file.path;
 
@@ -351,6 +357,9 @@ function renderDiffBlocks(files) {
   files.forEach(file => {
     const block = document.createElement('div');
     block.className = 'review-diff-file-block';
+    if (walkthroughViewedFiles.has(file.path)) {
+      block.classList.add('is-viewed');
+    }
     block.id = `diff-file-${sanitizeId(file.path)}`;
     block.dataset.filePath = file.path;
 
@@ -383,13 +392,13 @@ function renderDiffBlocks(files) {
     viewedLabel.className = 'review-viewed-toggle';
     const viewedCheckbox = document.createElement('input');
     viewedCheckbox.type = 'checkbox';
-    viewedCheckbox.checked = viewedFiles.has(file.path);
+    viewedCheckbox.checked = walkthroughViewedFiles.has(file.path);
     viewedCheckbox.onchange = () => {
       if (viewedCheckbox.checked) {
-        viewedFiles.add(file.path);
+        walkthroughViewedFiles.add(file.path);
         block.classList.add('is-viewed');
       } else {
-        viewedFiles.delete(file.path);
+        walkthroughViewedFiles.delete(file.path);
         block.classList.remove('is-viewed');
       }
       updateViewedBadge(file.path);
@@ -423,10 +432,13 @@ function renderDiffBlocks(files) {
         (hunk.rows || []).forEach(row => {
           const rowEl = document.createElement('div');
           rowEl.className = `review-diff-row diff-type-${row.type || 'ctx'}`;
-          const lineNum = row.newLine || row.oldLine || 0;
-          rowEl.id = `diff-line-${sanitizeId(file.path)}-${lineNum}`;
+          const isDel = row.type === 'del';
+          const lineNum = isDel ? (row.oldLine || 0) : (row.newLine || row.oldLine || 0);
+          rowEl.id = isDel
+            ? `diff-line-del-${sanitizeId(file.path)}-${lineNum}`
+            : `diff-line-${sanitizeId(file.path)}-${lineNum}`;
           rowEl.dataset.filePath = file.path;
-          rowEl.dataset.line = lineNum;
+          rowEl.dataset.line = String(lineNum);
 
           const oldCol = document.createElement('span');
           oldCol.className = 'diff-col-num diff-col-old';
@@ -458,7 +470,7 @@ function renderDiffBlocks(files) {
 function updateViewedBadge(filePath) {
   const card = $(`#card-file-${sanitizeId(filePath)}`);
   if (!card) return;
-  if (viewedFiles.has(filePath)) {
+  if (walkthroughViewedFiles.has(filePath)) {
     card.classList.add('is-viewed');
   } else {
     card.classList.remove('is-viewed');
@@ -494,6 +506,9 @@ export function scrollToDiffLine(filePath, line) {
   if (!pane) return;
 
   let target = $(`#diff-line-${sanitizeId(filePath)}-${line}`);
+  if (!target) {
+    target = $(`#diff-line-del-${sanitizeId(filePath)}-${line}`);
+  }
   if (!target) {
     try {
       target = pane.querySelector(`[data-file-path="${filePath}"][data-line="${line}"]`);

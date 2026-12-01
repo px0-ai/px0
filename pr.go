@@ -69,6 +69,18 @@ func (p *prSession) remoteHead() string {
 	return p.meta.HeadSHA
 }
 
+func (p *prSession) getToken() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.token
+}
+
+func (p *prSession) authState() (token string, writeAccess bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.token, p.writeAccess
+}
+
 // ErrPRMergedCancelled is returned when opening an already-merged PR is cancelled.
 var ErrPRMergedCancelled = errors.New("PR is already merged; opening cancelled")
 
@@ -200,7 +212,7 @@ func checkoutPR(ctx context.Context, provider GitProvider, target PRTarget, cwd 
 		if onProgress != nil {
 			onProgress(fmt.Sprintf("Fetching PR #%d head and preparing worktree...", num))
 		}
-		headRefspec := fmt.Sprintf("%s:refs/px0/pr/%d", fg.HeadRef, num)
+		headRefspec := fmt.Sprintf("+%s:refs/px0/pr/%d", fg.HeadRef, num)
 		if out, err := gitLocalThenToken(fg.Auth, "-C", srcRepo, "fetch", "--no-tags", srcRemote, headRefspec); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("git fetch PR head: %w: %s", err, fg.Auth.redact(strings.TrimSpace(string(out))))
@@ -668,9 +680,10 @@ func (s *Server) handlePRExistingComments(w http.ResponseWriter, r *http.Request
 		return
 	}
 	p := s.pr
+	token := p.getToken()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	issue, review, err := p.provider.FetchComments(ctx, p.target, p.token)
+	issue, review, err := p.provider.FetchComments(ctx, p.target, token)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -696,7 +709,8 @@ func (s *Server) handlePRIssueCommentPost(w http.ResponseWriter, r *http.Request
 		return
 	}
 	p := s.pr
-	if p.token == "" {
+	token := p.getToken()
+	if token == "" {
 		fail(w, http.StatusForbidden, "no auth token configured; posting comments requires a "+p.provider.Info().Label+" token")
 		return
 	}
@@ -709,7 +723,7 @@ func (s *Server) handlePRIssueCommentPost(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	c, err := p.provider.PostIssueComment(ctx, p.target, p.token, strings.TrimSpace(body.Body))
+	c, err := p.provider.PostIssueComment(ctx, p.target, token, strings.TrimSpace(body.Body))
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -729,7 +743,8 @@ func (s *Server) handlePRReviewCommentReply(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	p := s.pr
-	if p.token == "" {
+	token := p.getToken()
+	if token == "" {
 		fail(w, http.StatusForbidden, "no auth token configured; posting comments requires a "+p.provider.Info().Label+" token")
 		return
 	}
@@ -743,7 +758,7 @@ func (s *Server) handlePRReviewCommentReply(w http.ResponseWriter, r *http.Reque
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	c, err := p.provider.ReplyToReviewComment(ctx, p.target, p.token, body.CommentID, strings.TrimSpace(body.Body))
+	c, err := p.provider.ReplyToReviewComment(ctx, p.target, token, body.CommentID, strings.TrimSpace(body.Body))
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -789,7 +804,8 @@ func (s *Server) handlePRComments(w http.ResponseWriter, r *http.Request) {
 		c := prComment{ID: p.nextID, Path: body.Path, Line: body.Line, Side: side, Body: strings.TrimSpace(body.Body)}
 		p.comments = append(p.comments, c)
 		if s.session != nil {
-			s.session.Update(func(ws *WorkspaceSession) { ws.Drafts = p.comments })
+			drafts := append([]prComment(nil), p.comments...)
+			s.session.Update(func(ws *WorkspaceSession) { ws.Drafts = drafts })
 		}
 		p.mu.Unlock()
 		writeJSON(w, c)
@@ -816,7 +832,8 @@ func (s *Server) handlePRCommentDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.session != nil {
-		s.session.Update(func(ws *WorkspaceSession) { ws.Drafts = p.comments })
+		drafts := append([]prComment(nil), p.comments...)
+		s.session.Update(func(ws *WorkspaceSession) { ws.Drafts = drafts })
 	}
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -829,7 +846,8 @@ func (s *Server) handlePRSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.pr
-	if p.token == "" {
+	token, writeAccess := p.authState()
+	if token == "" {
 		fail(w, http.StatusForbidden, "no auth token configured; review submission is read-only")
 		return
 	}
@@ -846,17 +864,19 @@ func (s *Server) handlePRSubmit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "event must be APPROVE, REQUEST_CHANGES, or COMMENT")
 		return
 	}
-	if (event == "APPROVE" || event == "REQUEST_CHANGES") && !p.writeAccess {
+	if (event == "APPROVE" || event == "REQUEST_CHANGES") && !writeAccess {
 		fail(w, http.StatusForbidden, "no push access on this repository; only Comment reviews are allowed")
 		return
 	}
 	p.mu.Lock()
 	comments := append([]prComment(nil), p.comments...)
+	headSHA := p.meta.HeadSHA
+	token = p.token
 	p.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := p.provider.SubmitReview(ctx, p.target, p.token, p.meta.HeadSHA, comments, event, body.Body); err != nil {
+	if err := p.provider.SubmitReview(ctx, p.target, token, headSHA, comments, event, body.Body); err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -914,9 +934,10 @@ func (s *Server) handlePRMergeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.pr
+	token := p.getToken()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	st, err := p.provider.MergeStatus(ctx, p.target, p.token)
+	st, err := p.provider.MergeStatus(ctx, p.target, token)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -926,7 +947,7 @@ func (s *Server) handlePRMergeStatus(w http.ResponseWriter, r *http.Request) {
 		commits = []UnpushedCommit{}
 	}
 	p.mu.Lock()
-	meta, writeAccess := p.meta, p.writeAccess
+	meta, writeAccess, token := p.meta, p.writeAccess, p.token
 	p.mu.Unlock()
 	root := s.ix.Root()
 	hasInstruction := false
@@ -935,7 +956,7 @@ func (s *Server) handlePRMergeStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"status":   st,
-		"canMerge": st.CanMerge && writeAccess && p.token != "",
+		"canMerge": st.CanMerge && writeAccess && token != "",
 		// The forge holds commits this checkout hasn't seen: merging now
 		// would land code nobody here reviewed. Pull first.
 		"stale":          st.HeadSHA != "" && st.HeadSHA != meta.HeadSHA,
@@ -960,11 +981,12 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.pr
-	if p.token == "" {
+	token, writeAccess := p.authState()
+	if token == "" {
 		fail(w, http.StatusForbidden, "no auth token configured; merging requires a token")
 		return
 	}
-	if !p.writeAccess {
+	if !writeAccess {
 		fail(w, http.StatusForbidden, "no push access on this repository; merging is not allowed")
 		return
 	}
@@ -987,10 +1009,11 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	head := p.meta.HeadSHA
+	token = p.token
 	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	res, err := p.provider.Merge(ctx, p.target, p.token, PRMergeRequest{
+	res, err := p.provider.Merge(ctx, p.target, token, PRMergeRequest{
 		Method:  body.Method,
 		Title:   strings.TrimSpace(body.Title),
 		Message: strings.TrimSpace(body.Message),
@@ -1008,7 +1031,7 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The bar flips to Merged from the forge's own account of it.
-	if fresh, err := p.provider.FetchPR(ctx, p.target, p.token); err == nil {
+	if fresh, err := p.provider.FetchPR(ctx, p.target, token); err == nil {
 		p.mu.Lock()
 		p.meta.State, p.meta.Merged, p.meta.MergedAt = fresh.State, fresh.Merged, fresh.MergedAt
 		p.mu.Unlock()

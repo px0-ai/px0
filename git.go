@@ -24,6 +24,7 @@ var gitDisabled bool
 
 type gitInfo struct {
 	ok       bool
+	safeDir  bool
 	toplevel string // repo root as git reports it (symlinks resolved)
 	gitdir   string // absolute path to .git directory or file
 }
@@ -82,11 +83,27 @@ func gitProbe(root string) gitInfo {
 					gd = filepath.Join(top, rawGd)
 				}
 			}
-			info = gitInfo{ok: true, toplevel: top, gitdir: gd}
+			info = gitInfo{ok: true, safeDir: safeDir, toplevel: top, gitdir: gd}
 			gitCache[root] = info
 		}
 	}
 	return info
+}
+
+// gitCmd constructs `git -C root <args...>`, prepending `-c safe.directory=*`
+// whenever gitProbe needed it for root.
+func gitCmd(root string, args ...string) *exec.Cmd {
+	return gitCmdFor(gitProbe(root), root, args...)
+}
+
+func gitCmdFor(info gitInfo, dir string, args ...string) *exec.Cmd {
+	full := make([]string, 0, len(args)+4)
+	if info.safeDir {
+		full = append(full, "-c", "safe.directory=*")
+	}
+	full = append(full, "-C", dir)
+	full = append(full, args...)
+	return exec.Command("git", full...)
 }
 
 // gitStatus maps repo-relative-to-served-root path -> single-letter status for
@@ -125,7 +142,7 @@ func gitStatusAndStagedAgainst(root, base, head string) (status map[string]strin
 	if !info.ok {
 		return nil, nil, nil, nil
 	}
-	out, err := exec.Command("git", "-C", root, "status", "--porcelain=v2", "-z", "-uall").Output()
+	out, err := gitCmdFor(info, root, "status", "--porcelain=v2", "-z", "-uall").Output()
 	if err != nil {
 		return nil, nil, nil, nil
 	}
@@ -187,7 +204,7 @@ func gitStatusAndStagedAgainst(root, base, head string) (status map[string]strin
 			m[k] = v
 		}
 		if ref != "" && ref != "HEAD" {
-			if diffOut, err := exec.Command("git", "-C", root, "diff", "--name-status", "-z", ref).Output(); err == nil {
+			if diffOut, err := gitCmdFor(info, root, "diff", "--name-status", "-z", ref).Output(); err == nil {
 				parseNameStatusZ(diffOut, key, m, false)
 			}
 		}
@@ -296,7 +313,7 @@ func gitStagedFiles(root string) []string {
 	if !info.ok {
 		return nil
 	}
-	out, err := exec.Command("git", "-C", root, "diff", "--name-only", "--cached", "-z").Output()
+	out, err := gitCmdFor(info, root, "diff", "--name-only", "--cached", "-z").Output()
 	if err != nil {
 		return nil
 	}
@@ -319,7 +336,7 @@ func gitStagedStat(root string) string {
 	if !gitAvailable(root) {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", root, "diff", "--stat", "--cached").Output()
+	out, err := gitCmd(root, "diff", "--stat", "--cached").Output()
 	if err != nil {
 		return ""
 	}
@@ -364,7 +381,7 @@ func gitRangeStat(root, from, to string) string {
 	if !gitAvailable(root) {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", root, "diff", "--stat", from, to).Output()
+	out, err := gitCmd(root, "diff", "--stat", from, to).Output()
 	if err != nil {
 		return ""
 	}
@@ -372,16 +389,17 @@ func gitRangeStat(root, from, to string) string {
 }
 
 func gitPromptDiff(root string, diffArgs ...string) string {
-	if !gitAvailable(root) {
+	info := gitProbe(root)
+	if !info.ok {
 		return ""
 	}
-	base := append([]string{"-C", root, "diff", "--no-color"}, diffArgs...)
+	base := append([]string{"diff", "--no-color"}, diffArgs...)
 	// Try fetching the diff excluding high-noise files (lockfiles, minified bundles)
 	cmdArgs := append(append(append([]string(nil), base...), "--", "."), lockfileExclusions...)
-	out, err := exec.Command("git", cmdArgs...).Output()
+	out, err := gitCmdFor(info, root, cmdArgs...).Output()
 	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
 		// Fallback to unfiltered diff if excluded diff was empty or failed (e.g. only lockfiles were modified)
-		out, err = exec.Command("git", base...).Output()
+		out, err = gitCmdFor(info, root, base...).Output()
 		if err != nil {
 			return ""
 		}
@@ -404,7 +422,7 @@ func gitHasUncommittedChanges(root string) bool {
 	if !gitAvailable(root) {
 		return false
 	}
-	out, err := exec.Command("git", "-C", root, "status", "--porcelain", "-uall").Output()
+	out, err := gitCmd(root, "status", "--porcelain", "-uall").Output()
 	if err != nil {
 		return false
 	}
@@ -418,7 +436,7 @@ func gitStage(root, relpath string) error {
 	if relpath == "" {
 		relpath = "."
 	}
-	out, err := exec.Command("git", "-C", root, "add", "-A", "--", relpath).CombinedOutput()
+	out, err := gitCmd(root, "add", "-A", "--", relpath).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -430,12 +448,12 @@ func gitUnstage(root, relpath string) error {
 	if relpath == "" {
 		relpath = "."
 	}
-	out, err := exec.Command("git", "-C", root, "reset", "HEAD", "--", relpath).CombinedOutput()
+	out, err := gitCmd(root, "reset", "HEAD", "--", relpath).CombinedOutput()
 	if err != nil {
 		// On an unborn HEAD (a repository with no commits yet), `git reset`
 		// fails because HEAD does not resolve; `git rm --cached` removes the
 		// path from the index without touching the working tree.
-		if _, rmErr := exec.Command("git", "-C", root, "rm", "-r", "--cached", "--", relpath).CombinedOutput(); rmErr == nil {
+		if _, rmErr := gitCmd(root, "rm", "-r", "--cached", "--", relpath).CombinedOutput(); rmErr == nil {
 			return nil
 		}
 		return fmt.Errorf("git reset: %w: %s", err, strings.TrimSpace(string(out)))
@@ -466,9 +484,9 @@ func gitApplyHunk(root, relpath, hunk, action string) error {
 	patchBytes := []byte(patch.String())
 
 	runApply := func(flags ...string) ([]byte, error) {
-		args := append([]string{"-C", info.toplevel, "apply", "--unidiff-zero", "--whitespace=nowarn"}, flags...)
+		args := append([]string{"apply", "--unidiff-zero", "--whitespace=nowarn"}, flags...)
 		args = append(args, "-")
-		cmd := exec.Command("git", args...)
+		cmd := gitCmdFor(info, info.toplevel, args...)
 		cmd.Stdin = bytes.NewReader(patchBytes)
 		return cmd.CombinedOutput()
 	}
@@ -529,13 +547,13 @@ func gitSnapshotWorktree(root string) string {
 		"GIT_COMMITTER_EMAIL=px0@localhost",
 	)
 
-	addCmd := exec.Command("git", "-C", root, "add", "-A")
+	addCmd := gitCmdFor(info, root, "add", "-A")
 	addCmd.Env = env
 	if addCmd.Run() != nil {
 		return ""
 	}
 
-	wtCmd := exec.Command("git", "-C", root, "write-tree")
+	wtCmd := gitCmdFor(info, root, "write-tree")
 	wtCmd.Env = env
 	treeOut, err := wtCmd.Output()
 	if err != nil {
@@ -546,13 +564,13 @@ func gitSnapshotWorktree(root string) string {
 		return ""
 	}
 
-	ctArgs := []string{"-C", root, "commit-tree", treeSHA, "-m", "px0 turn snapshot"}
-	if headOut, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "HEAD").Output(); err == nil {
+	ctArgs := []string{"commit-tree", treeSHA, "-m", "px0 turn snapshot"}
+	if headOut, err := gitCmdFor(info, root, "rev-parse", "--verify", "HEAD").Output(); err == nil {
 		if headSHA := strings.TrimSpace(string(headOut)); validSHA(headSHA) {
-			ctArgs = []string{"-C", root, "commit-tree", treeSHA, "-p", headSHA, "-m", "px0 turn snapshot"}
+			ctArgs = []string{"commit-tree", treeSHA, "-p", headSHA, "-m", "px0 turn snapshot"}
 		}
 	}
-	ctCmd := exec.Command("git", ctArgs...)
+	ctCmd := gitCmdFor(info, root, ctArgs...)
 	ctCmd.Env = env
 	commitOut, err := ctCmd.Output()
 	if err != nil {
@@ -588,14 +606,14 @@ func gitRestoreSnapshotPaths(root, snapshotSHA string, paths []string) error {
 		repoRel = filepath.ToSlash(repoRel)
 
 		// Check if the path existed in snapshotSHA.
-		if exec.Command("git", "-C", info.toplevel, "cat-file", "-e", snapshotSHA+":"+repoRel).Run() == nil {
-			if out, err := exec.Command("git", "-C", info.toplevel, "checkout", snapshotSHA, "--", repoRel).CombinedOutput(); err != nil {
+		if gitCmdFor(info, info.toplevel, "cat-file", "-e", snapshotSHA+":"+repoRel).Run() == nil {
+			if out, err := gitCmdFor(info, info.toplevel, "checkout", snapshotSHA, "--", repoRel).CombinedOutput(); err != nil {
 				return fmt.Errorf("git checkout %s: %w: %s", rel, err, strings.TrimSpace(string(out)))
 			}
 			// Reset index entry to HEAD if HEAD has it, or unstage if it was newly added.
-			_ = exec.Command("git", "-C", info.toplevel, "reset", "-q", "HEAD", "--", repoRel).Run()
+			_ = gitCmdFor(info, info.toplevel, "reset", "-q", "HEAD", "--", repoRel).Run()
 		} else {
-			_ = exec.Command("git", "-C", info.toplevel, "rm", "-f", "--ignore-unmatch", "--cached", "--", repoRel).Run()
+			_ = gitCmdFor(info, info.toplevel, "rm", "-f", "--ignore-unmatch", "--cached", "--", repoRel).Run()
 			_ = os.Remove(abs)
 		}
 	}
@@ -609,7 +627,7 @@ func gitCommit(root, message string) error {
 	if len(gitStagedPaths(root)) == 0 {
 		return errors.New("nothing staged to commit")
 	}
-	out, err := exec.Command("git", "-C", root, "commit", "-m", message).CombinedOutput()
+	out, err := gitCmd(root, "commit", "-m", message).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git commit: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -619,9 +637,9 @@ func gitCommit(root, message string) error {
 // gitCurrentBranch returns the checked-out branch name, or "HEAD" when
 // detached (e.g. inside a PR review worktree).
 func gitCurrentBranch(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	out, err := gitCmd(root, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
-		if sym, err2 := exec.Command("git", "-C", root, "symbolic-ref", "--quiet", "--short", "HEAD").Output(); err2 == nil {
+		if sym, err2 := gitCmd(root, "symbolic-ref", "--quiet", "--short", "HEAD").Output(); err2 == nil {
 			return strings.TrimSpace(string(sym))
 		}
 		return ""
@@ -638,10 +656,10 @@ var errNotFastForward = errors.New("not a fast-forward")
 // a clean fast-forward, it returns errNotFastForward without modifying
 // anything, leaving conflict resolution to the user in a terminal.
 func gitFFOnlyPull(root, remote, ref string) error {
-	if out, err := exec.Command("git", "-C", root, "fetch", "--no-tags", remote, ref).CombinedOutput(); err != nil {
+	if out, err := gitCmd(root, "fetch", "--no-tags", remote, ref).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	if _, err := exec.Command("git", "-C", root, "merge", "--ff-only", "FETCH_HEAD").CombinedOutput(); err != nil {
+	if _, err := gitCmd(root, "merge", "--ff-only", "FETCH_HEAD").CombinedOutput(); err != nil {
 		return errNotFastForward
 	}
 	return nil
@@ -686,13 +704,13 @@ func gitRebasingBranch(root string) string {
 
 // gitIsAncestor reports whether commit a is an ancestor of (or equal to) b.
 func gitIsAncestor(root, a, b string) bool {
-	return exec.Command("git", "-C", root, "merge-base", "--is-ancestor", a, b).Run() == nil
+	return gitCmd(root, "merge-base", "--is-ancestor", a, b).Run() == nil
 }
 
 // gitAheadBehindRef counts the commits HEAD has that ref does not, and the
 // other way round. Both are 0 when ref doesn't resolve.
 func gitAheadBehindRef(root, ref string) (ahead, behind int) {
-	out, err := exec.Command("git", "-C", root, "rev-list", "--left-right", "--count", "HEAD..."+ref).Output()
+	out, err := gitCmd(root, "rev-list", "--left-right", "--count", "HEAD..."+ref).Output()
 	if err != nil {
 		return 0, 0
 	}
@@ -711,7 +729,7 @@ func gitAbortOp(root string) error {
 	if op == "" {
 		return errors.New("no rebase or merge in progress")
 	}
-	out, err := exec.Command("git", "-C", root, op, "--abort").CombinedOutput()
+	out, err := gitCmd(root, op, "--abort").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git %s --abort: %w: %s", op, err, strings.TrimSpace(string(out)))
 	}
@@ -722,21 +740,21 @@ func gitAbortOp(root string) error {
 // trimmed combined output so the caller can recognize specific failures
 // (e.g. no upstream configured) in the error text.
 func gitPush(root string) (string, error) {
-	out, err := exec.Command("git", "-C", root, "push").CombinedOutput()
+	out, err := gitCmd(root, "push").CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
 // gitPushSetUpstream pushes branch to remote and records it as the
 // upstream, for a first push when the branch has none configured yet.
 func gitPushSetUpstream(root, remote, branch string) (string, error) {
-	out, err := exec.Command("git", "-C", root, "push", "-u", remote, branch).CombinedOutput()
+	out, err := gitCmd(root, "push", "-u", remote, branch).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
 // gitUpstream returns the remote and remote-branch name of branch's
 // upstream (`@{u}`), or ok=false if none is configured.
 func gitUpstream(root, branch string) (remote, remoteBranch string, ok bool) {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", branch+"@{u}").Output()
+	out, err := gitCmd(root, "rev-parse", "--abbrev-ref", branch+"@{u}").Output()
 	if err != nil {
 		return "", "", false
 	}
@@ -749,10 +767,11 @@ func gitUpstream(root, branch string) (remote, remoteBranch string, ok bool) {
 // it checks against origin/<branch> if available, or counts local commits if a
 // remote is configured so initial publish pushes are permitted.
 func gitAheadBehind(root string) (ahead, behind int, hasUpstream bool) {
-	if !gitAvailable(root) {
+	info := gitProbe(root)
+	if !info.ok {
 		return 0, 0, false
 	}
-	out, err := exec.Command("git", "-C", root, "rev-list", "--left-right", "--count", "HEAD...@{u}").Output()
+	out, err := gitCmdFor(info, root, "rev-list", "--left-right", "--count", "HEAD...@{u}").Output()
 	if err == nil {
 		parts := strings.Fields(string(out))
 		if len(parts) >= 2 {
@@ -764,7 +783,7 @@ func gitAheadBehind(root string) (ahead, behind int, hasUpstream bool) {
 
 	branch := gitCurrentBranch(root)
 	if branch != "" && branch != "HEAD" {
-		if out, err := exec.Command("git", "-C", root, "rev-list", "--left-right", "--count", "HEAD...origin/"+branch).Output(); err == nil {
+		if out, err := gitCmdFor(info, root, "rev-list", "--left-right", "--count", "HEAD...origin/"+branch).Output(); err == nil {
 			parts := strings.Fields(string(out))
 			if len(parts) >= 2 {
 				a, _ := strconv.Atoi(parts[0])
@@ -774,7 +793,7 @@ func gitAheadBehind(root string) (ahead, behind int, hasUpstream bool) {
 		}
 
 		if gitRemoteURL(root, "") != "" {
-			if out, err := exec.Command("git", "-C", root, "rev-list", "--count", "HEAD").Output(); err == nil {
+			if out, err := gitCmdFor(info, root, "rev-list", "--count", "HEAD").Output(); err == nil {
 				c, _ := strconv.Atoi(strings.TrimSpace(string(out)))
 				if c > 0 {
 					return c, 0, false
@@ -790,11 +809,12 @@ func gitAheadBehind(root string) (ahead, behind int, hasUpstream bool) {
 // max bytes (with a marker line when cut). Untracked files are not part of a git
 // diff; callers that care list them separately (gitUntracked).
 func gitDiffFull(root string, max int, refs ...string) string {
-	if !gitAvailable(root) {
+	info := gitProbe(root)
+	if !info.ok {
 		return ""
 	}
-	args := append([]string{"-C", root, "diff", "--no-color", "--no-ext-diff"}, refs...)
-	out, err := exec.Command("git", args...).Output()
+	args := append([]string{"diff", "--no-color", "--no-ext-diff"}, refs...)
+	out, err := gitCmdFor(info, root, args...).Output()
 	if err != nil {
 		return ""
 	}
@@ -810,7 +830,7 @@ func gitUntracked(root string) []string {
 	if !info.ok {
 		return nil
 	}
-	out, err := exec.Command("git", "-C", root, "ls-files", "--others", "--exclude-standard", "-z").Output()
+	out, err := gitCmdFor(info, root, "ls-files", "--others", "--exclude-standard", "-z").Output()
 	if err != nil {
 		return nil
 	}
@@ -832,7 +852,7 @@ func gitFilesBetween(root, from, to string) map[string]string {
 	if !info.ok || from == "" || to == "" {
 		return nil
 	}
-	out, err := exec.Command("git", "-C", root, "diff", "--name-status", "-z", from, to).Output()
+	out, err := gitCmdFor(info, root, "diff", "--name-status", "-z", from, to).Output()
 	if err != nil {
 		return nil
 	}
@@ -845,14 +865,15 @@ func gitFilesBetween(root, from, to string) map[string]string {
 // review session (pr.go) can diff a file against the merge-base with the
 // PR's target branch instead of the working tree's HEAD.
 func gitDiffAgainst(root, relpath, base string) string {
-	if !gitAvailable(root) {
+	info := gitProbe(root)
+	if !info.ok {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", root, "diff", "--no-color", base, "--", relpath).Output()
+	out, err := gitCmdFor(info, root, "diff", "--no-color", base, "--", relpath).Output()
 	if err != nil {
 		if base == "HEAD" {
 			// Unborn HEAD (newly initialized repo with no commits yet): diff against the empty tree.
-			if out2, err2 := exec.Command("git", "-C", root, "diff", "--no-color", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--", relpath).Output(); err2 == nil {
+			if out2, err2 := gitCmdFor(info, root, "diff", "--no-color", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--", relpath).Output(); err2 == nil {
 				return string(out2)
 			}
 		}
@@ -870,7 +891,7 @@ func gitDiffBetween(root, relpath, from, to string) string {
 	if !gitAvailable(root) {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", root, "diff", "--no-color", from, to, "--", relpath).Output()
+	out, err := gitCmd(root, "diff", "--no-color", from, to, "--", relpath).Output()
 	if err != nil {
 		return ""
 	}
@@ -883,7 +904,7 @@ func gitMergeBase(root, a, b string) string {
 	if !gitAvailable(root) {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", root, "merge-base", a, b).Output()
+	out, err := gitCmd(root, "merge-base", a, b).Output()
 	if err != nil {
 		return ""
 	}
@@ -982,7 +1003,7 @@ func gitRecentCommits(root string, count int) []GitCommit {
 	if count <= 0 {
 		count = 5
 	}
-	out, err := exec.Command("git", "-C", root, "log", fmt.Sprintf("-n%d", count), "--format=%h%x1f%s%x1f%an%x1f%cr%x1f%H").Output()
+	out, err := gitCmd(root, "log", fmt.Sprintf("-n%d", count), "--format=%h%x1f%s%x1f%an%x1f%cr%x1f%H").Output()
 	if err != nil {
 		return []GitCommit{}
 	}
@@ -1077,7 +1098,7 @@ func gitUpstreamRef(root string) string {
 	if !gitAvailable(root) {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").Output()
+	out, err := gitCmd(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").Output()
 	if err != nil {
 		return ""
 	}
@@ -1110,7 +1131,7 @@ func gitCountSince(root, base string) int {
 	if !validSHA(base) {
 		return 0
 	}
-	out, err := exec.Command("git", "-C", root, "rev-list", "--count", base+"..HEAD").Output()
+	out, err := gitCmd(root, "rev-list", "--count", base+"..HEAD").Output()
 	if err != nil {
 		return 0
 	}
@@ -1122,7 +1143,7 @@ func gitCommitsInRange(root, rng string, limit int) (commits []UnpushedCommit) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	out, err := exec.Command("git", "-C", root, "log", fmt.Sprintf("-n%d", limit),
+	out, err := gitCmd(root, "log", fmt.Sprintf("-n%d", limit),
 		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr", rng).Output()
 	if err != nil {
 		return nil
@@ -1163,8 +1184,8 @@ func gitCommitFiles(root, sha string) []CommitFile {
 	if !info.ok || !validSHA(sha) {
 		return nil
 	}
-	args := append([]string{"-C", root, "diff-tree", "--name-status", "-z"}, commitDiffArgs...)
-	out, err := exec.Command("git", append(args, sha)...).Output()
+	args := append([]string{"diff-tree", "--name-status", "-z"}, commitDiffArgs...)
+	out, err := gitCmdFor(info, root, append(args, sha)...).Output()
 	if err != nil {
 		return nil
 	}
@@ -1222,7 +1243,7 @@ type numstat struct {
 // takes ~1.6 s against show's ~90 ms, and on a merge diff-tree -m lists every
 // path once per parent, where show -m --first-parent gives the first parent only.
 func gitCommitNumstat(root, sha string) map[string]numstat {
-	out, err := exec.Command("git", "-C", root, "show", "--numstat", "-z", "--format=",
+	out, err := gitCmd(root, "show", "--numstat", "-z", "--format=",
 		"-m", "--first-parent", "--no-color", sha).Output()
 	if err != nil {
 		return nil
@@ -1258,7 +1279,7 @@ func gitCommitDetail(root, sha string) (CommitDetail, bool) {
 		return CommitDetail{}, false
 	}
 	// %B is last: it spans lines, so everything past the final separator is it.
-	out, err := exec.Command("git", "-C", root, "show", "-s",
+	out, err := gitCmd(root, "show", "-s",
 		"--format=%H%x1f%h%x1f%an%x1f%ae%x1f%cr%x1f%cI%x1f%s%x1f%B", sha).Output()
 	if err != nil {
 		return CommitDetail{}, false
@@ -1285,8 +1306,8 @@ func gitCommitStat(root, sha string) (files, insertions, deletions int) {
 	if !validSHA(sha) {
 		return 0, 0, 0
 	}
-	args := append([]string{"-C", root, "diff-tree", "--numstat"}, commitDiffArgs...)
-	out, err := exec.Command("git", append(args, sha)...).Output()
+	args := append([]string{"diff-tree", "--numstat"}, commitDiffArgs...)
+	out, err := gitCmd(root, append(args, sha)...).Output()
 	if err != nil {
 		return 0, 0, 0
 	}
@@ -1317,9 +1338,9 @@ func gitDiffCommit(root, relpath, sha string) string {
 	if !gitAvailable(root) || !validSHA(sha) {
 		return ""
 	}
-	args := append([]string{"-C", root, "diff-tree", "-p", "--no-color"}, commitDiffArgs...)
+	args := append([]string{"diff-tree", "-p", "--no-color"}, commitDiffArgs...)
 	args = append(args, sha, "--", relpath)
-	out, err := exec.Command("git", args...).Output()
+	out, err := gitCmd(root, args...).Output()
 	if err != nil {
 		return ""
 	}
@@ -1408,7 +1429,7 @@ func githubAuthorURL(root, email, name string) string {
 
 // gitHeadCommit returns the abbreviated or full HEAD commit hash.
 func gitHeadCommit(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--short", "HEAD").Output()
+	out, err := gitCmd(root, "rev-parse", "--short", "HEAD").Output()
 	if err != nil {
 		return ""
 	}
@@ -1419,14 +1440,14 @@ func gitHeadCommit(root string) string {
 func gitRemoteURL(root, branch string) string {
 	if branch != "" {
 		if remote, _, ok := gitUpstream(root, branch); ok {
-			if out, err := exec.Command("git", "-C", root, "config", "--get", fmt.Sprintf("remote.%s.url", remote)).Output(); err == nil {
+			if out, err := gitCmd(root, "config", "--get", fmt.Sprintf("remote.%s.url", remote)).Output(); err == nil {
 				if u := strings.TrimSpace(string(out)); u != "" {
 					return u
 				}
 			}
 		}
 	}
-	out, err := exec.Command("git", "-C", root, "config", "--get", "remote.origin.url").Output()
+	out, err := gitCmd(root, "config", "--get", "remote.origin.url").Output()
 	if err == nil {
 		return strings.TrimSpace(string(out))
 	}

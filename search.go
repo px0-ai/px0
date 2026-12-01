@@ -476,6 +476,7 @@ func SearchContext(ctx context.Context, ix *Index, o SearchOpts) ([]FileMatches,
 		mu      sync.Mutex
 		results []FileMatches
 		hit     int32
+		skipped int32
 		wg      sync.WaitGroup
 		jobs    = make(chan int, 512)
 	)
@@ -497,6 +498,7 @@ func SearchContext(ctx context.Context, ix *Index, o SearchOpts) ([]FileMatches,
 					continue
 				}
 				if int(atomic.LoadInt32(&hit)) >= o.MaxFiles {
+					atomic.StoreInt32(&skipped, 1)
 					continue
 				}
 				data, err := readInto(filepath.Join(root, filepath.FromSlash(f.Path)), &w.read, f.Size)
@@ -541,7 +543,7 @@ func SearchContext(ctx context.Context, ix *Index, o SearchOpts) ([]FileMatches,
 	}
 
 	sort.Slice(results, func(i, j int) bool { return results[i].Path < results[j].Path })
-	truncated := false
+	truncated := atomic.LoadInt32(&skipped) != 0
 	if len(results) > o.MaxFiles {
 		results, truncated = results[:o.MaxFiles], true
 	}

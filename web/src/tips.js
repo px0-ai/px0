@@ -1,5 +1,5 @@
 // web/src/tips.js
-import { $, $$, esc, S, api, keyCaps } from './state.js';
+import { $, $$, esc, S, api, apiPostJson, keyCaps } from './state.js';
 import { on, emit } from './bus.js';
 import { showToast } from './ui.js';
 import { showRightInspector } from './inspector.js';
@@ -53,7 +53,7 @@ export async function setTipsPermanentlyHidden(hidden) {
 
   // Persist to server settings.json
   try {
-    await api('/api/settings', { 'tips.enabled': !hidden }, 'POST');
+    await apiPostJson('/api/settings', { 'tips.enabled': !hidden });
   } catch {}
 }
 

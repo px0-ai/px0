@@ -248,7 +248,13 @@ func ReadGitignore(dir, relDir string) []string {
 		}
 		neg := strings.HasPrefix(line, "!")
 		line = strings.TrimPrefix(line, "!")
-		scoped := relDir + "/" + strings.TrimPrefix(line, "/")
+		anchored := strings.Contains(strings.TrimSuffix(line, "/"), "/")
+		var scoped string
+		if anchored {
+			scoped = relDir + "/" + strings.TrimPrefix(line, "/")
+		} else {
+			scoped = relDir + "/**/" + line
+		}
 		if neg {
 			scoped = "!" + scoped
 		}

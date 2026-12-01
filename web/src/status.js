@@ -374,7 +374,15 @@ export function initLspMenu() {
 
       const name = btn.dataset.name;
       const act = btn.dataset.act;
-      if (!name || !act) return;
+      if (!act) return;
+
+      if (act === 'copy') {
+        const cmd = btn.dataset.cmd;
+        if (cmd) copyToClipboard(cmd, `Copied ${cmd}`, btn);
+        return;
+      }
+
+      if (!name) return;
 
       btn.disabled = true;
       try {
@@ -407,9 +415,6 @@ export function initLspMenu() {
             showToast('!', err.message || 'Install failed');
             await refreshLspMenu();
           }
-        } else if (act === 'copy') {
-          const cmd = btn.dataset.cmd;
-          if (cmd) copyToClipboard(cmd, `Copied ${cmd}`, btn);
         }
       } catch {}
     });

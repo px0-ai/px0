@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1356,5 +1358,65 @@ func TestEventStreamMultiplexesFeeds(t *testing.T) {
 	}
 	if !strings.Contains(data["threads:list"], id) {
 		t.Fatalf("thread list should carry %s, got %s", id, data["threads:list"])
+	}
+}
+
+func TestAgentStartEditConcurrentOverlapAndCancelCleanup(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "app.go")
+	if err := os.WriteFile(file, []byte("package main\nfunc a() {}\nfunc b() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := writeHarness(t, "sleep 1\necho done\n")
+	s := agentServer(t, root, h)
+	defer s.EndStreams()
+
+	const workers = 6
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var succeeded []*agentJob
+	var busyCount int
+
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			job, err := s.threads.StartEdit([]agentBatchItem{{
+				Abs:         file,
+				Path:        "app.go",
+				L1:          1,
+				L2:          3,
+				Instruction: "edit lines",
+			}})
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				succeeded = append(succeeded, job)
+			} else if errors.Is(err, errAgentBusy) {
+				busyCount++
+			} else {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if len(succeeded) != 1 || busyCount != workers-1 {
+		t.Fatalf("expected 1 success and %d busy, got %d successes and %d busy", workers-1, len(succeeded), busyCount)
+	}
+
+	// Deleting the running thread should immediately clean up tm.cancels[tid].
+	tid := succeeded[0].ThreadID
+	if !s.threads.Delete(tid) {
+		t.Fatalf("expected Delete(%q) to return true", tid)
+	}
+	s.threads.mu.Lock()
+	_, stillPresent := s.threads.cancels[tid]
+	s.threads.mu.Unlock()
+	if stillPresent {
+		t.Fatalf("tm.cancels[%q] leaked after Delete", tid)
 	}
 }

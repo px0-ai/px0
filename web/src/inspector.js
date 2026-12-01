@@ -179,7 +179,7 @@ export function initInspector() {
   });
   $('#right-symbols-filter')?.addEventListener('input', drawOutline);
 
-  $('#right-refs-list')?.addEventListener('click', e => {
+  $('#right-refs-list')?.addEventListener('click', async e => {
     const t = e.target.closest('[data-toggle]');
     if (t) {
       const listEl = $('#right-refs-list');
@@ -195,7 +195,7 @@ export function initInspector() {
     if (r) {
       $$('#right-refs-list .rline.sel').forEach(x => x.classList.remove('sel'));
       r.classList.add('sel');
-      openFile(r.dataset.p, { line: +r.dataset.n });
+      await openFile(r.dataset.p, { line: +r.dataset.n });
       const targetEl = $('#right-ref-target');
       if (targetEl && targetEl.textContent) flashFind(targetEl.textContent);
     }

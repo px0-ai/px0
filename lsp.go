@@ -347,18 +347,29 @@ func (c *lspClient) readLoop() {
 				close(ch)
 			}
 		case len(msg.ID) > 0: // server -> client request; must be answered
-			c.reply(msg.ID, msg.Method)
+			c.reply(msg.ID, msg.Method, msg.Params)
 		default: // notification
 			c.onNotification(msg)
 		}
 	}
 }
 
-func (c *lspClient) reply(id json.RawMessage, method string) {
+func (c *lspClient) reply(id json.RawMessage, method string, params json.RawMessage) {
 	var result any
 	switch method {
 	case "workspace/configuration":
-		result = []any{map[string]any{}}
+		var p struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		n := 1
+		if json.Unmarshal(params, &p) == nil && len(p.Items) > 0 {
+			n = len(p.Items)
+		}
+		items := make([]any, n)
+		for i := range items {
+			items[i] = map[string]any{}
+		}
+		result = items
 	case "workspace/workspaceFolders":
 		result = []any{map[string]string{"uri": pathToURI(c.root), "name": filepath.Base(c.root)}}
 	default:
@@ -430,14 +441,15 @@ func (c *lspClient) onNotification(msg rpcMessage) {
 				Code:     codeStr,
 			})
 		}
+		uri := canonicalURI(p.URI)
 		c.mu.Lock()
 		if c.diagnostics == nil {
 			c.diagnostics = map[string][]LSPDiagnostic{}
 		}
 		if len(diags) == 0 {
-			delete(c.diagnostics, p.URI)
+			delete(c.diagnostics, uri)
 		} else {
-			c.diagnostics[p.URI] = diags
+			c.diagnostics[uri] = diags
 		}
 		c.mu.Unlock()
 	}
@@ -1247,6 +1259,26 @@ func uriToPath(uri string) (string, error) {
 	return filepath.FromSlash(p), nil
 }
 
+// canonicalURI normalizes file:// URIs (percent-encoding, path cleaning,
+// Windows drive-letter casing) so diagnostics published by a server match
+// lookups constructed with pathToURI. Non-file URIs are returned unchanged.
+func canonicalURI(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
+		return raw
+	}
+	p, err := uriToPath(raw)
+	if err != nil {
+		return raw
+	}
+	if len(p) >= 2 && p[1] == ':' && p[0] >= 'a' && p[0] <= 'z' {
+		p = string(p[0]-('a'-'A')) + p[1:]
+	} else if len(p) >= 3 && p[0] == '/' && p[2] == ':' && p[1] >= 'a' && p[1] <= 'z' {
+		p = "/" + string(p[1]-('a'-'A')) + p[2:]
+	}
+	return pathToURI(filepath.Clean(p))
+}
+
 // ---------------------------------------------------------------- navigation
 
 // NavHit is one navigation result, shaped exactly like a search Match so the
@@ -2037,6 +2069,7 @@ type lspManager struct {
 	available []string
 	restarts  map[string]int // crashes recovered from, per server name
 	stopped   map[string]bool
+	closed    bool
 
 	discovered bool // the first discover() has finished
 
@@ -2328,7 +2361,7 @@ func (m *lspManager) client(ctx context.Context, rel string) (*lspClient, error)
 		return nil, errNoServer
 	}
 	m.mu.RLock()
-	stopped := m.stopped != nil && m.stopped[def.Name]
+	stopped := m.closed || (m.stopped != nil && m.stopped[def.Name])
 	m.mu.RUnlock()
 	if stopped {
 		return nil, errStopped
@@ -2360,6 +2393,10 @@ func (m *lspManager) client(ctx context.Context, rel string) (*lspClient, error)
 		}
 
 		m.mu.Lock()
+		if m.closed || (m.stopped != nil && m.stopped[def.Name]) {
+			m.mu.Unlock()
+			return nil, errStopped
+		}
 		if why, bad := m.failed[def.Name]; bad {
 			m.mu.Unlock()
 			return nil, errFailed{why}
@@ -2414,15 +2451,23 @@ func (m *lspManager) spawn(def *lspServerDef, done chan struct{}) {
 	c := newLSPClient(*def, m.root)
 	err := c.start(ctx)
 
+	discard := false
 	m.mu.Lock()
 	if err != nil {
-		m.failed[def.Name] = err.Error()
+		if !m.closed && (m.stopped == nil || !m.stopped[def.Name]) {
+			m.failed[def.Name] = err.Error()
+		}
+	} else if m.closed || (m.stopped != nil && m.stopped[def.Name]) || m.clients[def.Name] != nil {
+		discard = true
 	} else {
 		m.clients[def.Name] = c
 	}
 	delete(m.starting, def.Name)
 	m.mu.Unlock()
 	close(done)
+	if discard {
+		c.shutdown()
+	}
 }
 
 func (m *lspManager) CloseDoc(abs, rel string) {
@@ -2483,6 +2528,7 @@ func (m *lspManager) RefreshOpenDocs() {
 
 func (m *lspManager) Close() {
 	m.mu.Lock()
+	m.closed = true
 	clients := make([]*lspClient, 0, len(m.clients))
 	for _, c := range m.clients {
 		clients = append(clients, c)
@@ -2534,7 +2580,7 @@ func (m *lspManager) Diagnostics(abs, rel string) []LSPDiagnostic {
 	if c == nil || c.alive() != nil {
 		return []LSPDiagnostic{}
 	}
-	uri := pathToURI(abs)
+	uri := canonicalURI(pathToURI(abs))
 	c.mu.RLock()
 	list := c.diagnostics[uri]
 	out := make([]LSPDiagnostic, len(list))

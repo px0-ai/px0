@@ -178,8 +178,47 @@ func TestIgnoreSetBasics(t *testing.T) {
 		t.Errorf("unexpected root patterns: %v", rootPats)
 	}
 	scopedPats := ReadGitignore(tempDir, "sub/dir")
-	if len(scopedPats) != 4 || scopedPats[0] != "sub/dir/foo" || scopedPats[1] != "!sub/dir/bar" || scopedPats[2] != "sub/dir/baz" || scopedPats[3] != "!sub/dir/qux" {
+	if len(scopedPats) != 4 || scopedPats[0] != "sub/dir/**/foo" || scopedPats[1] != "!sub/dir/**/bar" || scopedPats[2] != "sub/dir/baz" || scopedPats[3] != "!sub/dir/qux" {
 		t.Errorf("unexpected scoped patterns: %v", scopedPats)
+	}
+}
+
+func TestReadGitignoreSubdirUnanchoredAndAnchored(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	content := "*.log\n!keep.log\nbuild/\n/rooted.txt\nnested/only.txt\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pats := ReadGitignore(dir, "sub")
+	ig := (&IgnoreSet{}).Child(pats)
+
+	cases := []struct {
+		path string
+		dir  bool
+		want bool
+	}{
+		{"sub/app.log", false, true},
+		{"sub/nested/app.log", false, true},
+		{"sub/nested/deep/app.log", false, true},
+		{"sub/nested/keep.log", false, false},
+		{"other/app.log", false, false},
+		{"sub/build", true, true},
+		{"sub/a/build", true, true},
+		{"sub/a/build/out.o", false, true},
+		{"sub/a/build", false, false},
+		{"other/build", true, false},
+		{"sub/rooted.txt", false, true},
+		{"sub/nested/rooted.txt", false, false},
+		{"sub/nested/only.txt", false, true},
+		{"sub/a/nested/only.txt", false, false},
+	}
+	for _, c := range cases {
+		if got := ig.Match(c.path, c.dir); got != c.want {
+			t.Errorf("Match(%q, dir=%v) = %v, want %v (pats=%v)", c.path, c.dir, got, c.want, pats)
+		}
 	}
 }
 

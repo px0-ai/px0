@@ -88,6 +88,7 @@ func Score(q, origQ, path, lowerPath string, nameStart int, pos []int) (int, []i
 		pos[i], pos[j] = pos[j], pos[i]
 	}
 
+	sameLen := len(p) == len(lp)
 	score, prev := 0, -2
 	for k, i := range pos {
 		if i == prev+1 {
@@ -98,20 +99,29 @@ func Score(q, origQ, path, lowerPath string, nameStart int, pos []int) (int, []i
 		if i >= nameStart {
 			score += 14 // basename beats directory noise
 		}
-		if i == 0 || IsBoundary(p[i-1]) {
-			score += 16 // start of a path or word segment
-		} else if p[i] >= 'A' && p[i] <= 'Z' && p[i-1] >= 'a' && p[i-1] <= 'z' {
-			score += 14 // camelCase hump
-		}
-		if k < len(origQ) && p[i] == origQ[k] {
-			score += 4 // exact case
+		if sameLen {
+			if i == 0 || IsBoundary(p[i-1]) {
+				score += 16 // start of a path or word segment
+			} else if p[i] >= 'A' && p[i] <= 'Z' && p[i-1] >= 'a' && p[i-1] <= 'z' {
+				score += 14 // camelCase hump
+			}
+			if k < len(origQ) && p[i] == origQ[k] {
+				score += 4 // exact case
+			}
+		} else {
+			if i == 0 || IsBoundary(lp[i-1]) {
+				score += 16 // start of a path or word segment
+			}
+			if i < len(p) && k < len(origQ) && p[i] == origQ[k] {
+				score += 4 // exact case
+			}
 		}
 		prev = i
 	}
 	// Prefer the shallower, shorter of two otherwise-equal paths.
 	score -= len(p) / 8
 	score -= strings.Count(p, "/") * 2
-	if nameStart <= len(lp) {
+	if nameStart >= 0 && nameStart <= len(lp) {
 		if idx := strings.Index(lp[nameStart:], q); idx >= 0 {
 			score += 40 // whole query appears verbatim in the basename
 			if idx == 0 {

@@ -199,6 +199,28 @@ func TestFuzzyCamelCaseAndHeapDirect(t *testing.T) {
 	}
 }
 
+func TestFuzzyUnicodeCaseExpansion(t *testing.T) {
+	t.Parallel()
+
+	// U+0130 ('İ', 2 bytes) lowercases to "i\u0307" (3 bytes).
+	// U+023A ('Ⱥ', 2 bytes) lowercases to 'ⱥ' (3 bytes).
+	// U+212A ('K', 3 bytes) lowercases to 'k' (1 byte).
+	items := []Item{
+		NewItem("İa"),
+		NewItem("dir/İa"),
+		NewItem("Ⱥb"),
+		NewItem("dir/Ⱥb"),
+		NewItem("KKK/a"),
+	}
+
+	for _, query := range []string{"a", "ia", "b", "dir/ia"} {
+		res := Find(items, query, 10)
+		if len(res) == 0 {
+			t.Errorf("Find(%q) returned 0 results", query)
+		}
+	}
+}
+
 func BenchmarkFuzzyFind(b *testing.B) {
 	paths := []string{
 		"internal/server/http_server.go",

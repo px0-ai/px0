@@ -616,3 +616,23 @@ func TestWorkbenchLockLifecycle(t *testing.T) {
 	}
 }
 
+func TestSplitRepo(t *testing.T) {
+	cases := []struct {
+		repo      string
+		wantOwner string
+		wantName  string
+	}{
+		{"owner/repo", "owner", "repo"},
+		{"org/sub/myrepo", "org/sub", "myrepo"},
+		{"org/a/b/myrepo", "org/a/b", "myrepo"},
+		{"noslash", "noslash", ""},
+		{"", "", ""},
+	}
+	for _, c := range cases {
+		owner, name := splitRepo(c.repo)
+		if owner != c.wantOwner || name != c.wantName {
+			t.Errorf("splitRepo(%q) = (%q, %q), want (%q, %q)", c.repo, owner, name, c.wantOwner, c.wantName)
+		}
+	}
+}
+

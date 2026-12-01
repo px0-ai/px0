@@ -744,6 +744,8 @@ async function tick(session) {
       refreshStatusNote();
       return;
     }
+    session.jobId = null;
+    session.elapsed = '';
     setBusy(session, false);
     resetHint(session);
     syncBatchBar();
@@ -879,6 +881,10 @@ async function tickBatch(targets) {
       refreshStatusNote();
       return;
     }
+    batchJobId = null;
+    batchThreadId = '';
+    batchElapsed = '';
+    activeBatchTargets = null;
     setBatchBusy(false);
     for (const t of targets) {
       setBusy(t.session, false);
@@ -1003,10 +1009,13 @@ function refreshStatusNote() {
 }
 
 async function finish(session, j) {
+  session.jobId = null;
+  session.elapsed = '';
   const editTarget = session.target;
   if (j.error) {
     setBusy(session, false);
     resetHint(session);
+    syncBatchBar();
     showErr(session, (j.harness || 'agent') + ': ' + j.error, [
       ['stderr', (j.stderr || '').trim()],
       ['stdout', (j.stdout || j.log || '').trim()],

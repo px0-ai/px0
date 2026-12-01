@@ -205,17 +205,17 @@ func (m *ReviewWorkflowManager) saveConfig(cfg ReviewWorkflowConfig) error {
 		activeStages := cfg.Stages
 		newStages := make([]*ReviewStageState, len(activeStages))
 		for i, st := range activeStages {
-			found := false
+			var matched *ReviewStageState
 			for _, existing := range m.run.Stages {
 				if existing.Def.ID == st.ID {
-					existingCopy := *existing
-					existingCopy.Def = st
-					newStages[i] = &existingCopy
-					found = true
+					existing.Def = st
+					matched = existing
 					break
 				}
 			}
-			if !found {
+			if matched != nil {
+				newStages[i] = matched
+			} else {
 				newStages[i] = &ReviewStageState{
 					Def:    st,
 					Status: "pending",
@@ -253,20 +253,23 @@ func (m *ReviewWorkflowManager) getConfig() ReviewWorkflowConfig {
 	return m.config
 }
 
-func (m *ReviewWorkflowManager) getRun() *ReviewWorkflowRun {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.run == nil {
+func copyRun(run *ReviewWorkflowRun) *ReviewWorkflowRun {
+	if run == nil {
 		return nil
 	}
-	// Return a copy
-	c := *m.run
-	c.Stages = make([]*ReviewStageState, len(m.run.Stages))
-	for i, st := range m.run.Stages {
+	c := *run
+	c.Stages = make([]*ReviewStageState, len(run.Stages))
+	for i, st := range run.Stages {
 		stCopy := *st
 		c.Stages[i] = &stCopy
 	}
 	return &c
+}
+
+func (m *ReviewWorkflowManager) getRun() *ReviewWorkflowRun {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return copyRun(m.run)
 }
 
 func (m *ReviewWorkflowManager) broadcastLocked(name string, v any) {
@@ -358,7 +361,7 @@ func (m *ReviewWorkflowManager) Stop() (*ReviewWorkflowRun, error) {
 	defer m.mu.Unlock()
 
 	if m.run == nil || m.run.Status != "running" {
-		return m.run, nil
+		return copyRun(m.run), nil
 	}
 
 	if m.cancelFn != nil {
@@ -379,7 +382,7 @@ func (m *ReviewWorkflowManager) Stop() (*ReviewWorkflowRun, error) {
 		}
 	}
 	m.broadcastLocked("run_stopped", m.run)
-	return m.run, nil
+	return copyRun(m.run), nil
 }
 
 func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWorkflowRun, startIdx int) {
@@ -393,15 +396,26 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 		m.mu.Unlock()
 	}()
 
-	for idx := startIdx; idx < len(run.Stages); idx++ {
+	for idx := startIdx; ; idx++ {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
 
-		stage := run.Stages[idx]
 		m.mu.Lock()
+		if idx >= len(run.Stages) {
+			m.mu.Unlock()
+			break
+		}
+		stage := run.Stages[idx]
+		stageDef := stage.Def
+		var prevThreadID, prevTitle string
+		if stageDef.PassPreviousContext && idx > 0 && idx-1 < len(run.Stages) {
+			prevStage := run.Stages[idx-1]
+			prevThreadID = prevStage.ThreadID
+			prevTitle = prevStage.Def.Title
+		}
 		run.ActiveStage = idx
 		stage.Status = "running"
 		stage.Started = time.Now().UnixMilli()
@@ -414,19 +428,16 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 		m.mu.Unlock()
 
 		// Build prompt with context if requested
-		fullPrompt := stage.Def.Prompt
-		if stage.Def.PassPreviousContext && idx > 0 {
-			prevStage := run.Stages[idx-1]
-			if prevStage.ThreadID != "" && m.server != nil && m.server.threads != nil {
-				if prevT := m.server.threads.Get(prevStage.ThreadID); prevT != nil && len(prevT.Turns) > 0 {
-					prevReply := strings.TrimSpace(prevT.Turns[len(prevT.Turns)-1].Reply)
-					if len(prevReply) > 1800 {
-						prevReply = prevReply[:1800] + "..."
-					}
-					if prevReply != "" {
-						fullPrompt = fmt.Sprintf("Context from previous review stage (%s):\n\"\"\"\n%s\n\"\"\"\n\nReview Question for this stage:\n%s\n\nInstructions:\n%s",
-							prevStage.Def.Title, prevReply, stage.Def.Question, stage.Def.Prompt)
-					}
+		fullPrompt := stageDef.Prompt
+		if stageDef.PassPreviousContext && prevThreadID != "" && m.server != nil && m.server.threads != nil {
+			if prevT := m.server.threads.Get(prevThreadID); prevT != nil && len(prevT.Turns) > 0 {
+				prevReply := strings.TrimSpace(prevT.Turns[len(prevT.Turns)-1].Reply)
+				if len(prevReply) > 1800 {
+					prevReply = prevReply[:1800] + "..."
+				}
+				if prevReply != "" {
+					fullPrompt = fmt.Sprintf("Context from previous review stage (%s):\n\"\"\"\n%s\n\"\"\"\n\nReview Question for this stage:\n%s\n\nInstructions:\n%s",
+						prevTitle, prevReply, stageDef.Question, stageDef.Prompt)
 				}
 			}
 		}
@@ -442,7 +453,13 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 			stage.Status = "failed"
 			stage.Error = "AI thread system not available"
 			stage.Finished = time.Now().UnixMilli()
-			m.broadcastLocked("stage_failed", stage)
+			run.Status = "failed"
+			run.Updated = stage.Finished
+			m.broadcastLocked("stage_failed", map[string]any{
+				"runId":      run.ID,
+				"stageIndex": idx,
+				"stage":      stage,
+			})
 			m.mu.Unlock()
 			return
 		}
@@ -454,7 +471,13 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 			stage.Status = "failed"
 			stage.Error = err.Error()
 			stage.Finished = time.Now().UnixMilli()
-			m.broadcastLocked("stage_failed", stage)
+			run.Status = "failed"
+			run.Updated = stage.Finished
+			m.broadcastLocked("stage_failed", map[string]any{
+				"runId":      run.ID,
+				"stageIndex": idx,
+				"stage":      stage,
+			})
 			m.mu.Unlock()
 			return
 		}
@@ -472,14 +495,29 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 		err = m.waitForThreadTurn(ctx, t.ID)
 		if err != nil {
 			m.mu.Lock()
+			stage.Finished = time.Now().UnixMilli()
 			if errors.Is(err, context.Canceled) {
 				stage.Status = "stopped"
+				if run.Status == "running" {
+					run.Status = "stopped"
+					run.Updated = stage.Finished
+				}
+				m.broadcastLocked("stage_updated", map[string]any{
+					"runId":      run.ID,
+					"stageIndex": idx,
+					"stage":      stage,
+				})
 			} else {
 				stage.Status = "failed"
 				stage.Error = err.Error()
+				run.Status = "failed"
+				run.Updated = stage.Finished
+				m.broadcastLocked("stage_failed", map[string]any{
+					"runId":      run.ID,
+					"stageIndex": idx,
+					"stage":      stage,
+				})
 			}
-			stage.Finished = time.Now().UnixMilli()
-			m.broadcastLocked("stage_failed", stage)
 			m.mu.Unlock()
 			return
 		}
@@ -516,6 +554,12 @@ func (m *ReviewWorkflowManager) waitForThreadTurn(ctx context.Context, threadID 
 		var t thread
 		if err := json.Unmarshal(initial.data, &t); err == nil {
 			if !t.running() {
+				if len(t.Turns) > 0 {
+					lastTurn := t.Turns[len(t.Turns)-1]
+					if lastTurn.Error != "" {
+						return errors.New(lastTurn.Error)
+					}
+				}
 				return nil
 			}
 		}
@@ -536,7 +580,7 @@ func (m *ReviewWorkflowManager) waitForThreadTurn(ctx context.Context, threadID 
 					if !t.running() {
 						if len(t.Turns) > 0 {
 							lastTurn := t.Turns[len(t.Turns)-1]
-							if lastTurn.Error != "" && lastTurn.Reply == "" {
+							if lastTurn.Error != "" {
 								return errors.New(lastTurn.Error)
 							}
 						}
@@ -594,7 +638,11 @@ func (s *Server) handleReviewWorkflowConfig(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleReviewWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	if !localPost(w, r) || s.reviewFlow == nil {
+	if !localPost(w, r) {
+		return
+	}
+	if s.reviewFlow == nil {
+		fail(w, http.StatusServiceUnavailable, "review workflow not available")
 		return
 	}
 	var body struct {
@@ -613,7 +661,11 @@ func (s *Server) handleReviewWorkflowRun(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleReviewWorkflowStop(w http.ResponseWriter, r *http.Request) {
-	if !localPost(w, r) || s.reviewFlow == nil {
+	if !localPost(w, r) {
+		return
+	}
+	if s.reviewFlow == nil {
+		fail(w, http.StatusServiceUnavailable, "review workflow not available")
 		return
 	}
 	run, err := s.reviewFlow.Stop()
@@ -933,11 +985,13 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 	}
 
 	root := s.ix.Root()
+	diffBase := s.getDiffBase()
+	prHeadSHA := s.getPRHeadSHA()
 	var (
 		walkthroughFiles = []ReviewWalkthroughFile{}
-		baseRef          = s.diffBase
+		baseRef          = diffBase
 		headRef          = "working-tree"
-		isPR             = s.pr != nil && s.prHeadSHA != ""
+		isPR             = s.pr != nil && prHeadSHA != ""
 		totalAdditions   = 0
 		totalDeletions   = 0
 	)
@@ -949,8 +1003,8 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 	var targets []targetFile
 
 	if isPR {
-		baseRef = s.diffBase
-		headRef = s.prHeadSHA
+		baseRef = diffBase
+		headRef = prHeadSHA
 		for path, status := range s.ix.PRFiles() {
 			targets = append(targets, targetFile{path: path, status: status})
 		}
@@ -986,9 +1040,9 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 	for _, target := range targets {
 		var diffText string
 		if isPR {
-			diffText = gitDiffBetween(root, target.path, s.diffBase, s.prHeadSHA)
+			diffText = gitDiffBetween(root, target.path, diffBase, prHeadSHA)
 			if diffText == "" {
-				diffText = gitDiffAgainst(root, target.path, s.diffBase)
+				diffText = gitDiffAgainst(root, target.path, diffBase)
 			}
 		} else if baseRef == "HEAD~1" {
 			diffText = gitDiffBetween(root, target.path, "HEAD~1", "HEAD")

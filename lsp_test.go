@@ -1641,3 +1641,90 @@ func BenchmarkUTF16ToByte(b *testing.B) {
 		_ = utf16ToByte(line, 68)
 	}
 }
+
+func TestLSPWorkspaceConfigurationMultiItemReply(t *testing.T) {
+	t.Parallel()
+	cl := newLSPClient(lspServerDef{Name: "fake", Cmd: []string{"fake"}}, t.TempDir())
+	r, w := io.Pipe()
+	cl.in = w
+	cl.beginWriteLoop()
+	t.Cleanup(func() { w.Close(); r.Close() })
+
+	cases := []struct {
+		name    string
+		params  string
+		wantLen int
+	}{
+		{"three items", `{"items":[{"section":"gopls"},{"section":"go"},{"section":"editor"}]}`, 3},
+		{"empty items defaults to 1", `{"items":[]}`, 1},
+		{"unparseable defaults to 1", `null`, 1},
+	}
+
+	br := bufio.NewReader(r)
+	for i, tc := range cases {
+		id := json.RawMessage(strconv.Itoa(i + 1))
+		cl.reply(id, "workspace/configuration", json.RawMessage(tc.params))
+		msg, err := readFrame(br)
+		if err != nil {
+			t.Fatalf("%s: readFrame: %v", tc.name, err)
+		}
+		var res []map[string]any
+		if err := json.Unmarshal(msg.Result, &res); err != nil {
+			t.Fatalf("%s: unmarshal result %s: %v", tc.name, string(msg.Result), err)
+		}
+		if len(res) != tc.wantLen {
+			t.Errorf("%s: got %d config items, want %d", tc.name, len(res), tc.wantLen)
+		}
+	}
+}
+
+func TestLSPDiagnosticsURINormalization(t *testing.T) {
+	t.Parallel()
+
+	// Drive-letter casing and percent-encoded colon.
+	if got, want := canonicalURI("file:///c%3A/Users/me/main.go"), canonicalURI("file:///C:/Users/me/main.go"); got != want {
+		t.Errorf("drive-letter canonicalURI mismatch: %q != %q", got, want)
+	}
+	// Percent-encoding differences and dot-segments.
+	if got, want := canonicalURI("file:///home/user/my project/dir/../main.go"), canonicalURI("file:///home/user/my%20project/main.go"); got != want {
+		t.Errorf("percent-encoding/clean canonicalURI mismatch: %q != %q", got, want)
+	}
+	// Non-file URI passes through unchanged.
+	if got := canonicalURI("untitled:Untitled-1"); got != "untitled:Untitled-1" {
+		t.Errorf("non-file URI changed: %q", got)
+	}
+
+	// End-to-end Diagnostics() lookup with an unnormalized publishDiagnostics URI.
+	root := t.TempDir()
+	abs := filepath.Join(root, "my file.go")
+	def := lspServerDef{Name: "fake", Cmd: []string{"fake"}, Exts: []string{".go"}}
+	cl := newLSPClient(def, root)
+	m := &lspManager{
+		root:    root,
+		enabled: true,
+		byExt:   map[string]*lspServerDef{".go": &def},
+		clients: map[string]*lspClient{"fake": cl},
+	}
+
+	// Publish diagnostics with an unescaped space and redundant "/./" segment.
+	unnormalizedURI := "file://" + filepath.ToSlash(filepath.Join(root, ".", "my file.go"))
+	if runtime.GOOS == "windows" {
+		unnormalizedURI = "file:///" + strings.ToLower(filepath.ToSlash(abs))
+	}
+	params, _ := json.Marshal(map[string]any{
+		"uri": unnormalizedURI,
+		"diagnostics": []map[string]any{
+			{
+				"range":    map[string]any{"start": map[string]int{"line": 2, "character": 4}, "end": map[string]int{"line": 2, "character": 8}},
+				"severity": 1,
+				"message":  "undefined: foo",
+			},
+		},
+	})
+	cl.onNotification(rpcMessage{Method: "textDocument/publishDiagnostics", Params: params})
+
+	diags := m.Diagnostics(abs, "my file.go")
+	if len(diags) != 1 || diags[0].Message != "undefined: foo" || diags[0].Line != 3 {
+		t.Fatalf("Diagnostics(%q) = %+v, want 1 diagnostic at line 3", abs, diags)
+	}
+}

@@ -8,7 +8,12 @@ import { pushHistory } from './history.js';
 export async function loadOutline() {
   const d = doc_();
   const el = $('#outline');
-  if (!d) { if (el) el.innerHTML = '<div class="hint">No file open.</div>'; return; }
+  const rel = $('#right-symbols-list');
+  if (!d) {
+    if (el) el.innerHTML = '<div class="hint">No file open.</div>';
+    if (rel) rel.innerHTML = '<div class="hint">No file open.</div>';
+    return;
+  }
   if (!d.outline) {
     try { d.outline = (await api('/api/outline', { path: d.path })).symbols || []; }
     catch { d.outline = []; }
@@ -29,7 +34,7 @@ export async function upgradeOutline(d) {
   if (!j.symbols || !j.symbols.length) { d.outlineLSP = false; return; }
   d.outline = j.symbols;
   d.outlineSource = j.server;
-  if (doc_() === d && $('#panel-outline')?.classList.contains('active')) drawOutline();
+  if (doc_() === d && $('#pane-right-symbols')?.classList.contains('active')) drawOutline();
 }
 
 export function drawOutline() {

@@ -355,10 +355,12 @@ export function handleVimKeyDown(e) {
       }
     } else if (e.key === 'r') {
       // gr: Find references
-      findReferences();
+      const w = wordAtCaret();
+      if (w) findReferences(w);
     } else if (e.key === 'h') {
       // gh: Call trail
-      showCalls();
+      const w = wordAtCaret();
+      if (w) showCalls(w);
     } else if (e.key === 't') {
       // gt: Next tab
       const count = parseInt(vimCount, 10);

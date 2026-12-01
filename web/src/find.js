@@ -13,6 +13,7 @@ export const findInput = $('#find-input');
 const findCase = $('#find-case');
 
 let findTimer = 0;
+let findSeq = 0;
 
 /* Text currently selected inside the editor viewport, reduced to its first
    non-empty line since find matches within a single line. */
@@ -50,6 +51,7 @@ export function openFind(seed) {
 
 export function clearFind() {
   clearTimeout(findTimer);
+  findSeq++;
   findbar.hidden = true;
   S.find = null;
   $('#find-count').textContent = '0';
@@ -119,8 +121,10 @@ export async function executeFind(jumpDelta = 0) {
     return;
   }
 
+  const seq = ++findSeq;
   let j;
   try { j = await api('/api/search', { q, glob: d.path, case: cs ? 1 : '' }); } catch { return; }
+  if (seq !== findSeq || doc_() !== d || findbar.hidden) return;
   const f = (j.results || []).find(r => r.path === d.path);
   const hits = [];
   if (f) {

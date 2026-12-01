@@ -1533,6 +1533,7 @@ func (tm *threadManager) runTurn(ctx context.Context, cancel context.CancelFunc,
 	tm.mu.Lock()
 	t := tm.threads[r.tid]
 	if t == nil {
+		delete(tm.cancels, r.tid)
 		tm.mu.Unlock()
 		return
 	}
@@ -1609,6 +1610,7 @@ func (tm *threadManager) runTurn(ctx context.Context, cancel context.CancelFunc,
 	tm.agent.settle(changed)
 
 	tm.mu.Lock()
+	delete(tm.cancels, r.tid)
 	if t := tm.threads[r.tid]; t != nil {
 		if t.SessionID == "" && sink.sessionID != "" {
 			t.SessionID = sink.sessionID
@@ -1632,7 +1634,6 @@ func (tm *threadManager) runTurn(ctx context.Context, cancel context.CancelFunc,
 			r.turn.Error = msg
 		}
 		t.Updated = time.Now().UnixMilli()
-		delete(tm.cancels, r.tid)
 		tm.saveLocked()
 		tm.publishThreadLocked(t)
 	}
@@ -1667,6 +1668,7 @@ func (tm *threadManager) Delete(id string) bool {
 	}
 	if cancel := tm.cancels[id]; cancel != nil {
 		cancel()
+		delete(tm.cancels, id)
 	}
 	delete(tm.threads, id)
 	tm.saveLocked()
@@ -2333,9 +2335,10 @@ func (s *Server) handleThreadStream(w http.ResponseWriter, r *http.Request) {
 // threadJobRef ties an agent-style job id, which the inline and batch edit UI
 // polls, to the thread turn doing the work.
 type threadJobRef struct {
-	tid   string
-	turn  int
-	items []agentBatchItem
+	tid      string
+	turn     int
+	items    []agentBatchItem
+	starting bool // true while StartEdit has reserved the range before Send starts
 }
 
 // StartEdit runs inline and batch edits as a thread, so every edit leaves a
@@ -2364,10 +2367,26 @@ func (tm *threadManager) StartEdit(items []agentBatchItem) (*agentJob, error) {
 		}
 	}
 
-	if busy := tm.overlappingEdit(items); busy != "" {
+	// Atomically check for overlapping edits and reserve the job slot under
+	// tm.mu so concurrent StartEdit calls cannot slip past the overlap guard.
+	id := tm.agent.nextJobID()
+	tm.mu.Lock()
+	if busy := tm.overlappingEditLocked(items); busy != "" {
+		tm.mu.Unlock()
 		ui.Status("warn", "agent", "edit dispatch refused: "+busy, 0, os.Stdout)
 		return nil, fmt.Errorf("%w: %s", errAgentBusy, busy)
 	}
+	tm.jobs[id] = &threadJobRef{items: items, starting: true}
+	tm.mu.Unlock()
+
+	committed := false
+	defer func() {
+		if !committed {
+			tm.mu.Lock()
+			delete(tm.jobs, id)
+			tm.mu.Unlock()
+		}
+	}()
 
 	t := &thread{ID: newThreadID(), Created: time.Now().UnixMilli()}
 	t.Updated = t.Created
@@ -2406,27 +2425,31 @@ func (tm *threadManager) StartEdit(items []agentBatchItem) (*agentJob, error) {
 		tm.mu.Unlock()
 		return nil, err
 	}
-	id := tm.agent.nextJobID()
 	tm.mu.Lock()
 	tm.jobs[id] = &threadJobRef{tid: t.ID, turn: 1, items: items}
+	committed = true
 	tm.mu.Unlock()
 	return tm.job(id), nil
 }
 
-// overlappingEdit describes an edit still running on lines these items touch,
-// or returns "" when there is none.
-func (tm *threadManager) overlappingEdit(items []agentBatchItem) string {
-	tm.mu.Lock()
-	defer tm.mu.Unlock()
+// overlappingEditLocked describes an edit still running or starting on lines
+// these items touch, or returns "" when there is none. Callers hold tm.mu.
+func (tm *threadManager) overlappingEditLocked(items []agentBatchItem) string {
 	for id, ref := range tm.jobs {
-		t := tm.threads[ref.tid]
-		if t == nil || !t.running() {
-			continue
+		var harnessName string
+		if ref.starting {
+			harnessName = "starting"
+		} else {
+			t := tm.threads[ref.tid]
+			if t == nil || !t.running() {
+				continue
+			}
+			harnessName = t.Turns[len(t.Turns)-1].Harness
 		}
 		for _, run := range ref.items {
 			for _, it := range items {
 				if run.Path == it.Path && it.L1 <= run.L2 && run.L1 <= it.L2 {
-					return fmt.Sprintf("an edit is already running on %s:%s (job #%d with %s)", it.Path, lineRef(it.L1, it.L2), id, t.Turns[len(t.Turns)-1].Harness)
+					return fmt.Sprintf("an edit is already running on %s:%s (job #%d with %s)", it.Path, lineRef(it.L1, it.L2), id, harnessName)
 				}
 			}
 		}
@@ -2440,14 +2463,14 @@ func (tm *threadManager) job(id int64) *agentJob {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	if id == 0 {
-		for cand := range tm.jobs {
-			if cand > id {
+		for cand, r := range tm.jobs {
+			if r != nil && !r.starting && cand > id {
 				id = cand
 			}
 		}
 	}
 	ref := tm.jobs[id]
-	if ref == nil {
+	if ref == nil || ref.starting {
 		return nil
 	}
 	t := tm.threads[ref.tid]

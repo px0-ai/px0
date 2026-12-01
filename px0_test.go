@@ -1132,16 +1132,30 @@ func TestContentSecurityPolicyHeader(t *testing.T) {
 func TestFileSave(t *testing.T) {
 	s, root := newTestServer(t)
 
+	localReq := func(body []byte) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/api/file/save", bytes.NewReader(body))
+		req.Host = "127.0.0.1:7777"
+		req.Header.Set("Origin", "http://127.0.0.1:7777")
+		req.Header.Set("Content-Type", "application/json")
+		return req
+	}
+
+	// 0. Reject missing Origin / non-localPost request
+	body, _ := json.Marshal(map[string]string{"path": "main.go", "content": "nope"})
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/file/save", bytes.NewReader(body)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for missing localPost headers, got %d", rec.Code)
+	}
+
 	// 1. Save changes to existing file
 	newContent := "package main\n\nfunc main() {\n\tgreet(\"updated\")\n}\n"
-	body, _ := json.Marshal(map[string]string{
+	body, _ = json.Marshal(map[string]string{
 		"path":    "main.go",
 		"content": newContent,
 	})
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/file/save", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	s.ServeHTTP(rec, req)
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, localReq(body))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -1160,8 +1174,7 @@ func TestFileSave(t *testing.T) {
 		"content": "bad",
 	})
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/file/save", bytes.NewReader(body))
-	s.ServeHTTP(rec, req)
+	s.ServeHTTP(rec, localReq(body))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for path traversal, got %d", rec.Code)
 	}
@@ -1172,25 +1185,51 @@ func TestFileSave(t *testing.T) {
 		"content": "bad",
 	})
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/file/save", bytes.NewReader(body))
-	s.ServeHTTP(rec, req)
+	s.ServeHTTP(rec, localReq(body))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for directory target, got %d", rec.Code)
+	}
+
+	// 4. Reject .git paths
+	for _, gitPath := range []string{".git", ".git/config", ".git/hooks/pre-commit", "sub/.git/config"} {
+		body, _ = json.Marshal(map[string]string{
+			"path":    gitPath,
+			"content": "pwned",
+		})
+		rec = httptest.NewRecorder()
+		s.ServeHTTP(rec, localReq(body))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %q, got %d: %s", gitPath, rec.Code, rec.Body.String())
+		}
 	}
 }
 
 func TestFSNew(t *testing.T) {
 	s, root := newTestServer(t)
 
+	localReq := func(body []byte) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/api/fs/new", bytes.NewReader(body))
+		req.Host = "127.0.0.1:7777"
+		req.Header.Set("Origin", "http://127.0.0.1:7777")
+		req.Header.Set("Content-Type", "application/json")
+		return req
+	}
+
+	// 0. Reject missing Origin / non-localPost request
+	body, _ := json.Marshal(map[string]string{"path": "unauth.go", "type": "file"})
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/fs/new", bytes.NewReader(body)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for missing localPost headers, got %d", rec.Code)
+	}
+
 	// 1. Create new file with nested directory
-	body, _ := json.Marshal(map[string]string{
+	body, _ = json.Marshal(map[string]string{
 		"path": "pkg/nested/new_file.go",
 		"type": "file",
 	})
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/fs/new", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	s.ServeHTTP(rec, req)
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, localReq(body))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -1206,8 +1245,7 @@ func TestFSNew(t *testing.T) {
 
 	// 2. Creating already existing file should fail with 409 Conflict
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/fs/new", bytes.NewReader(body))
-	s.ServeHTTP(rec, req)
+	s.ServeHTTP(rec, localReq(body))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("expected 409 conflict, got %d", rec.Code)
 	}
@@ -1218,8 +1256,7 @@ func TestFSNew(t *testing.T) {
 		"type": "dir",
 	})
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/fs/new", bytes.NewReader(body))
-	s.ServeHTTP(rec, req)
+	s.ServeHTTP(rec, localReq(body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1235,10 +1272,44 @@ func TestFSNew(t *testing.T) {
 		"type": "file",
 	})
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/fs/new", bytes.NewReader(body))
-	s.ServeHTTP(rec, req)
+	s.ServeHTTP(rec, localReq(body))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for path traversal, got %d", rec.Code)
+	}
+
+	// 5. Reject .git paths
+	for _, gitPath := range []string{".git", ".git/hooks/post-checkout", "sub/.git/config"} {
+		body, _ = json.Marshal(map[string]string{
+			"path": gitPath,
+			"type": "file",
+		})
+		rec = httptest.NewRecorder()
+		s.ServeHTTP(rec, localReq(body))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %q, got %d: %s", gitPath, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestSessionManagerDraftsDeepCopy(t *testing.T) {
+	sm := &sessionManager{
+		data: WorkspaceSession{
+			Tabs:     []SessionTab{},
+			OpenDirs: []string{},
+			Drafts:   []prComment{{ID: 1, Path: "a.go", Line: 10, Body: "original"}},
+		},
+	}
+	got := sm.Get()
+	got.Drafts[0].Body = "mutated"
+	if sm.Get().Drafts[0].Body != "original" {
+		t.Fatalf("Get() returned aliased Drafts slice")
+	}
+	updated := sm.Update(func(ws *WorkspaceSession) {
+		ws.Drafts = append(ws.Drafts, prComment{ID: 2, Path: "b.go", Line: 20, Body: "second"})
+	})
+	updated.Drafts[1].Body = "mutated2"
+	if sm.Get().Drafts[1].Body != "second" {
+		t.Fatalf("Update() returned aliased Drafts slice")
 	}
 }
 
