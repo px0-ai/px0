@@ -13,6 +13,11 @@ function createElement(id) {
       classes: new Set(),
       add(c) { this.classes.add(c); },
       remove(c) { this.classes.delete(c); },
+      toggle(c, force) {
+        const on = force === undefined ? !this.classes.has(c) : !!force;
+        if (on) this.classes.add(c); else this.classes.delete(c);
+        return on;
+      },
       contains(c) { return this.classes.has(c); }
     },
     dataset: {},
@@ -58,7 +63,8 @@ globalThis.document = {
 globalThis.window = globalThis;
 globalThis.location = { href: 'http://localhost:7777/' };
 
-const { getMode, setMode, getLayout, setLayout } = await import('./reviewflow.js');
+const { getMode, setMode, getLayout, setLayout, setAuditDrawer, isAuditDrawerOpen } = await import('./reviewflow.js');
+const { isHousekeepingFile, classifyFileRole, computeFileRisk, buildStoryChapters } = await import('./reviewwalkthrough.js');
 const { thrMd } = await import('./thread.js');
 
 test('defaults to code mode', () => {
@@ -102,4 +108,58 @@ test('thrMd preserves first item when switching between ul and ol at same indent
   assert.ok(html.includes('<ul><li class="">bullet one</li></ul>'), `missing ul item: ${html}`);
   assert.ok(html.includes('<ol><li class="">numbered one</li></ol>'), `missing ol item: ${html}`);
   assert.ok(html.includes('<ul><li class="">bullet two</li></ul>'), `missing second ul item: ${html}`);
+});
+
+test('toggles folded AI Audit inspector drawer', () => {
+  assert.equal(isAuditDrawerOpen(), false);
+  setAuditDrawer(true, 1);
+  assert.equal(isAuditDrawerOpen(), true);
+  assert.equal(document.querySelector('#rv-drawer').hidden, false);
+  setAuditDrawer(false);
+  assert.equal(isAuditDrawerOpen(), false);
+  assert.equal(document.querySelector('#rv-drawer').hidden, true);
+});
+
+test('classifies housekeeping files and orders story chapters by comprehension', () => {
+  assert.equal(isHousekeepingFile('package-lock.json'), true);
+  assert.equal(isHousekeepingFile('go.sum'), true);
+  assert.equal(isHousekeepingFile('web/app.js'), true);
+  assert.equal(isHousekeepingFile('server.go'), false);
+
+  assert.equal(classifyFileRole('internal/schema.sql'), 'types');
+  assert.equal(classifyFileRole('server.go'), 'core');
+  assert.equal(classifyFileRole('web/index.html'), 'ui');
+  assert.equal(classifyFileRole('server_test.go'), 'tests');
+  assert.equal(classifyFileRole('README.md'), 'config');
+
+  const { chapters, housekeeping } = buildStoryChapters([
+    { path: 'README.md', additions: 5, deletions: 1 },
+    { path: 'server_test.go', additions: 20, deletions: 2 },
+    { path: 'go.sum', additions: 40, deletions: 10 },
+    { path: 'web/style.css', additions: 12, deletions: 3 },
+    { path: 'server.go', additions: 30, deletions: 5 },
+    { path: 'types.go', additions: 15, deletions: 0 }
+  ]);
+
+  assert.deepEqual(chapters.map(c => c.id), ['types', 'core', 'ui', 'tests', 'config']);
+  assert.deepEqual(housekeeping.map(f => f.path), ['go.sum']);
+});
+
+test('computes file risk from auth, panic, and edge cases', () => {
+  const high = computeFileRisk({
+    additions: 40,
+    deletions: 5,
+    understanding: {
+      fastReturns: [{ kind: 'auth', line: 10 }],
+      edgeCases: [{ kind: 'error', line: 22 }]
+    }
+  });
+  assert.equal(high.level, 'high');
+
+  const low = computeFileRisk({
+    additions: 5,
+    deletions: 2,
+    understanding: { fastReturns: [], edgeCases: [] }
+  });
+  assert.equal(low.level, 'low');
 });

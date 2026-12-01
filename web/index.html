@@ -335,158 +335,156 @@
       <div id="pr-comment-list" class="pr-comment-list" hidden></div>
     </div>
 
-    <!-- Review Mode Workflow View -->
+    <!-- Review Mode Workspace (Full-screen dedicated UX) -->
     <div id="review-view" class="review-view layout-vertical" hidden>
-      <!-- Review Sub-Navbar: Walkthrough & Diff vs Workflow Stages -->
-      <div id="review-sub-bar" class="review-sub-bar">
-        <div class="review-sub-tabs" role="tablist">
-          <button id="btn-review-tab-walkthrough" class="review-sub-tab active" role="tab" aria-selected="true" title="Scrollytelling code diff and guardrail understanding">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
-            <span>Diff & Understanding</span>
-            <span id="review-walkthrough-files-badge" class="review-sub-badge">0 files</span>
-          </button>
-          <button id="btn-review-tab-stages" class="review-sub-tab" role="tab" aria-selected="false" title="AI review pipeline stages">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-            <span>Workflow Stages</span>
-            <span id="review-stages-count-badge" class="review-sub-badge">4</span>
-          </button>
+      <!-- Top Review Header: Scope, Progress, Lens Switcher, Diff Mode & AI Audit -->
+      <header id="rv-header" class="rv-header">
+        <div class="rv-header-left">
+          <span id="rv-scope-pill" class="rv-scope-pill" title="Diff range">Changes</span>
+          <span id="rv-stats" class="rv-stats">0 files</span>
+          <div id="rv-progress" class="rv-progress" title="Review progress">
+            <div class="rv-progress-track"><div id="rv-progress-fill" class="rv-progress-fill" style="width:0%"></div></div>
+            <span id="rv-progress-label" class="rv-progress-label">0 / 0 reviewed</span>
+          </div>
         </div>
 
-        <div class="review-sub-bar-spacer"></div>
+        <div class="rv-header-right">
+          <!-- Mobile / narrow chapter picker -->
+          <select id="rv-narrow-nav" class="rv-narrow-nav" aria-label="Jump to section" hidden></select>
 
-        <div id="review-walkthrough-toolbar" class="review-walkthrough-toolbar">
-          <div class="review-filter-chips" role="group" aria-label="Filter insights">
-            <button class="review-chip active" data-filter="all" title="Show all insights">All</button>
-            <button class="review-chip" data-filter="fastReturns" title="Fast returns & guardrails">⚡ Returns (<span id="wt-count-returns">0</span>)</button>
-            <button class="review-chip" data-filter="edgeCases" title="Error & edge case exits">⚠️ Edge Cases (<span id="wt-count-edge">0</span>)</button>
-            <button class="review-chip" data-filter="coreLogic" title="Core happy-path modifications">🎯 Core (<span id="wt-count-core">0</span>)</button>
+          <div class="rv-lens-switch" role="group" aria-label="Review lens">
+            <button type="button" class="rv-lens-btn active" data-lens="guided" title="Guided Story order (g)">Guided</button>
+            <button type="button" class="rv-lens-btn" data-lens="risk" title="Sorted by risk & edge cases">Risk</button>
+            <button type="button" class="rv-lens-btn" data-lens="files" title="All files list (f)">Files</button>
           </div>
-          <button id="btn-refresh-walkthrough" class="mini" title="Refresh walkthrough and diff">
+
+          <div class="rv-diff-toggle" role="group" aria-label="Diff layout">
+            <button type="button" id="rv-diff-unified" class="rv-diff-btn active" data-diff-mode="unified" title="Unified diff (v)">Unified</button>
+            <button type="button" id="rv-diff-split" class="rv-diff-btn" data-diff-mode="split" title="Side-by-side split diff (v)">Split</button>
+          </div>
+
+          <button type="button" id="btn-rv-audit-drawer" class="rv-audit-btn" title="Toggle AI Audit Inspector (a)" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M16 14a4 4 0 0 1 4 4v2H4v-2a4 4 0 0 1 4-4h8z"/></svg>
+            <span>AI Audit</span>
+            <span id="review-stages-count-badge" class="rv-audit-badge">4</span>
+          </button>
+
+          <button type="button" id="btn-refresh-walkthrough" class="mini rv-icon-btn" title="Refresh diff & analysis" aria-label="Refresh">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
         </div>
-      </div>
+      </header>
 
-      <!-- Diff Walkthrough & Understanding View (Default in Review Mode) -->
-      <div id="review-walkthrough-view" class="review-walkthrough-view">
-        <!-- Left: Understanding Pane -->
-        <aside id="review-understanding-pane" class="review-understanding-pane">
-          <div class="review-pane-header">
-            <div class="review-pane-title">
-              <span class="review-pane-heading">Code Understanding & Guardrails</span>
-              <span id="review-understanding-stat" class="review-pane-sub">Fast returns, edge cases & core logic</span>
-            </div>
-            <div id="review-understanding-files-nav" class="review-files-quick-nav"></div>
+      <!-- Main 3-Zone Workspace Body -->
+      <div id="rv-body" class="rv-body">
+        <!-- Zone 1: Left Story Map Rail -->
+        <aside id="rv-rail" class="rv-rail" aria-label="Review Story Map">
+          <div id="rv-rail-content" class="rv-rail-content">
+            <div class="rv-empty-rail">Loading chapters...</div>
           </div>
-          <div id="review-understanding-content" class="review-understanding-content">
-            <div class="review-empty-state"><div class="review-spinner"></div><p>Analyzing code changes...</p></div>
+          <div class="rv-rail-foot">
+            <span class="rv-kbd-hint"><kbd>j</kbd>/<kbd>k</kbd> file</span>
+            <span class="rv-kbd-hint"><kbd>[</kbd>/<kbd>]</kbd> chapter</span>
+            <span class="rv-kbd-hint"><kbd>r</kbd> reviewed</span>
           </div>
         </aside>
 
-        <!-- Right: Synchronized Diff Pane with Sticky Headers -->
-        <section id="review-diff-pane" class="review-diff-pane">
-          <div id="review-diff-content" class="review-diff-content">
-            <div class="review-empty-state"><div class="review-spinner"></div><p>Loading diff...</p></div>
+        <!-- Zone 2: Center Contextual Diff & Overview Canvas -->
+        <main id="rv-canvas" class="rv-canvas" tabindex="-1">
+          <div id="rv-canvas-inner" class="rv-canvas-inner">
+            <div class="review-empty-state"><div class="review-spinner"></div><p>Analyzing changes...</p></div>
           </div>
-        </section>
-      </div>
+        </main>
 
-      <!-- Existing Workflow Stages Pipeline View -->
-      <div id="review-stages-view" class="review-stages-view" hidden>
-        <!-- Left sidebar / Top bar: Sequential Stages Pipeline -->
-        <aside id="review-pipeline" class="review-pipeline">
-        <div class="review-pipeline-head">
-          <div class="review-workflow-info">
-            <span class="review-section-title">Workflow</span>
-            <span id="review-workflow-name" class="review-workflow-name">PR Review Workflow</span>
-          </div>
-          <div class="review-pipeline-head-actions">
-            <button id="btn-toggle-review-layout" class="mini" title="Toggle Layout: Vertical / Horizontal" aria-label="Toggle Layout">
-              <svg id="icon-layout-vert" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1"/><rect x="14" y="3" width="7" height="18" rx="1"/></svg>
-              <svg id="icon-layout-horiz" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" hidden><rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="18" height="7" rx="1"/></svg>
-            </button>
-            <button id="btn-add-review-stage" class="mini review-btn-add" title="Add a new stage to this workflow">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            </button>
-            <button id="btn-review-settings" class="mini" title="Configure workflow stages" aria-label="Configure workflow">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            </button>
-          </div>
-        </div>
-        <div id="review-stages-container" class="review-stages-container"></div>
-        <div class="review-pipeline-actions">
-          <button id="btn-run-review-flow" class="review-run-btn" title="Run workflow stages sequentially">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            <span id="btn-run-review-label">Run Workflow</span>
-          </button>
-          <button id="btn-stop-review-flow" class="review-stop-btn" title="Stop running workflow" hidden>
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-            <span>Stop</span>
-          </button>
-        </div>
-      </aside>
-
-      <!-- Center/Right: Active Stage Question & Conversation Thread -->
-      <section id="review-stage-main" class="review-stage-main">
-        <header class="review-stage-header">
-          <div class="review-stage-header-info">
-            <span id="review-stage-badge" class="review-stage-badge">Stage 1</span>
-            <h2 id="review-stage-title" class="review-stage-title">PR Intent & Overview</h2>
-          </div>
-          <div class="review-stage-header-actions">
-            <span id="review-stage-status-tag" class="review-status-tag">Pending</span>
-            <button id="btn-edit-stage-inline" class="mini review-btn-edit-stage" title="Edit this stage title, question and prompt">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              <span>Edit Stage</span>
-            </button>
-            <button id="btn-rerun-stage" class="mini" title="Re-run just this stage">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            </button>
-          </div>
-        </header>
-
-        <div id="review-question-banner" class="review-question-banner">
-          <span class="review-q-label">Question:</span>
-          <span id="review-question-text" class="review-question-text"></span>
-          <button id="btn-quick-edit-q" class="mini review-btn-quick-edit" title="Edit Question">
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-          </button>
-        </div>
-
-        <!-- Inline Stage Editor (Right inside the Review View) -->
-        <div id="review-stage-inline-editor" class="review-stage-inline-editor" hidden>
-          <div class="review-inline-edit-row">
-            <label>Stage Title</label>
-            <input type="text" id="inline-edit-stage-title" class="review-inline-input" placeholder="e.g. Performance Impact">
-          </div>
-          <div class="review-inline-edit-row">
-            <label>Review Question</label>
-            <textarea id="inline-edit-stage-q" class="review-inline-textarea" rows="2" placeholder="e.g. Are there any performance bottlenecks or lock contentions?"></textarea>
-          </div>
-          <div class="review-inline-edit-row">
-            <label>Detailed AI Prompt Instructions</label>
-            <textarea id="inline-edit-stage-prompt" class="review-inline-textarea" rows="3" placeholder="Detailed instructions for the AI reviewer..."></textarea>
-          </div>
-          <div class="review-inline-edit-actions">
-            <button id="btn-save-stage-inline" class="footer-btn primary">Save Changes</button>
-            <button id="btn-cancel-stage-inline" class="footer-btn">Cancel</button>
-          </div>
-        </div>
-
-        <!-- Transcript of this stage's thread -->
-        <div id="review-thread-msgs" class="review-thread-msgs thr-msgs"></div>
-
-        <!-- Composer to ask follow-up questions on this stage -->
-        <div class="review-compose-wrap">
-          <div class="review-compose-inner">
-            <textarea id="review-compose-input" class="agent-input review-input" rows="2" spellcheck="false" autocomplete="off" placeholder="Ask follow-up question about this stage..."></textarea>
-            <div class="review-compose-foot">
-              <span class="agent-hint">Enter to send, Shift+Enter for new line</span>
-              <button id="review-compose-send" class="agent-send review-send-btn">Send</button>
+        <!-- Zone 3: On-Demand Right Inspector Drawer (Folded AI Audit Workflow) -->
+        <aside id="rv-drawer" class="rv-drawer" aria-label="AI Audit Inspector" hidden>
+          <div class="rv-drawer-head">
+            <div class="rv-drawer-title-wrap">
+              <span class="rv-drawer-title">AI Audit</span>
+              <span id="review-workflow-name" class="rv-drawer-sub">PR Review Workflow</span>
+            </div>
+            <div class="rv-drawer-actions">
+              <button id="btn-run-review-flow" class="rv-run-btn" title="Run all AI audit stages">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span id="btn-run-review-label">Run</span>
+              </button>
+              <button id="btn-stop-review-flow" class="rv-stop-btn" title="Stop running audit" hidden>
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <span>Stop</span>
+              </button>
+              <button id="btn-add-review-stage" class="mini" title="Add audit stage" aria-label="Add audit stage">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button id="btn-review-settings" class="mini" title="Configure audit stages" aria-label="Configure audit stages">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button id="btn-rv-drawer-close" class="mini" title="Close AI Audit (Esc)" aria-label="Close AI Audit">&times;</button>
             </div>
           </div>
-        </div>
-      </section>
+
+          <!-- Compact Stage Selector Strip -->
+          <div id="review-stages-container" class="rv-drawer-stages"></div>
+
+          <!-- Active Stage Conversation -->
+          <section id="review-stage-main" class="rv-drawer-stage-main">
+            <header class="rv-drawer-stage-head">
+              <div class="rv-drawer-stage-info">
+                <span id="review-stage-badge" class="review-stage-badge">Stage 1</span>
+                <h3 id="review-stage-title" class="rv-drawer-stage-title">What this PR does</h3>
+              </div>
+              <div class="rv-drawer-stage-actions">
+                <span id="review-stage-status-tag" class="review-status-tag">Pending</span>
+                <button id="btn-edit-stage-inline" class="mini" title="Edit stage prompt" aria-label="Edit stage">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                </button>
+                <button id="btn-rerun-stage" class="mini" title="Re-run this stage" aria-label="Re-run stage">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+              </div>
+            </header>
+
+            <div id="review-question-banner" class="rv-drawer-question">
+              <span id="review-question-text" class="review-question-text"></span>
+              <button id="btn-quick-edit-q" class="mini" title="Edit Question" aria-label="Edit Question">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              </button>
+            </div>
+
+            <!-- Inline Stage Editor -->
+            <div id="review-stage-inline-editor" class="review-stage-inline-editor" hidden>
+              <div class="review-inline-edit-row">
+                <label>Stage Title</label>
+                <input type="text" id="inline-edit-stage-title" class="review-inline-input" placeholder="e.g. Performance Impact">
+              </div>
+              <div class="review-inline-edit-row">
+                <label>Review Question</label>
+                <textarea id="inline-edit-stage-q" class="review-inline-textarea" rows="2" placeholder="e.g. Are there any performance bottlenecks?"></textarea>
+              </div>
+              <div class="review-inline-edit-row">
+                <label>AI Prompt Instructions</label>
+                <textarea id="inline-edit-stage-prompt" class="review-inline-textarea" rows="3" placeholder="Detailed instructions for the AI reviewer..."></textarea>
+              </div>
+              <div class="review-inline-edit-actions">
+                <button id="btn-save-stage-inline" class="footer-btn primary">Save</button>
+                <button id="btn-cancel-stage-inline" class="footer-btn">Cancel</button>
+              </div>
+            </div>
+
+            <!-- Transcript -->
+            <div id="review-thread-msgs" class="review-thread-msgs thr-msgs"></div>
+
+            <!-- Follow-up Composer -->
+            <div class="review-compose-wrap">
+              <div class="review-compose-inner">
+                <textarea id="review-compose-input" class="agent-input review-input" rows="2" spellcheck="false" autocomplete="off" placeholder="Ask a follow-up question..."></textarea>
+                <div class="review-compose-foot">
+                  <span class="agent-hint">Enter to send</span>
+                  <button id="review-compose-send" class="agent-send review-send-btn">Send</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </aside>
       </div>
     </div>
 

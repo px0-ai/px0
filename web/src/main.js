@@ -32,7 +32,7 @@ import { initPRScope } from './prscope.js';
 import { initEditView } from './editview.js';
 import { initNewItem } from './newitem.js';
 import { initTips, startTipsAsync } from './tips.js';
-import { initReviewFlow } from './reviewflow.js';
+import { initReviewFlow, setMode, refreshReviewWorkspace } from './reviewflow.js';
 
 // Initialize all subsystems
 initRenderer();
@@ -168,6 +168,11 @@ initPRScope();
     } catch {}
   } else {
     if (hasGitChanges) await selectChangedFileTab();
+    // In PR review sessions, land directly in the dedicated full-screen Review Mode
+    // unless the user explicitly requested a file via ?path=... or ?mode=code.
+    if (S.meta?.pr && params.get('mode') !== 'code') {
+      setMode('review');
+    }
   }
 
   if (inGitMode()) {
@@ -201,6 +206,7 @@ initPRScope();
           if (!initialPath) {
             hasGitChanges = await applyGitSidebarState();
             if (hasGitChanges) await selectChangedFileTab();
+            refreshReviewWorkspace();
             if (inGitMode()) {
               await expandDirtyDirs();
               const activeDoc = S.tabs[S.active];

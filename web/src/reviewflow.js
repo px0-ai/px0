@@ -5,9 +5,10 @@ import { showToast } from './ui.js';
 import { layout } from './renderer.js';
 import { thrMd } from './thread.js';
 import { onStream, setStreamTopic, watchThread } from './stream.js';
-import { initReviewWalkthrough, getWalkthroughSubTab, setWalkthroughSubTab } from './reviewwalkthrough.js';
+import { initReviewWalkthrough, loadReviewWalkthrough, setWalkthroughHooks, refreshOverviewAuditCards } from './reviewwalkthrough.js';
 
 let currentMode = 'code'; // 'code' | 'review'
+let auditDrawerOpen = false;
 let currentLayout = (typeof localStorage !== 'undefined' && localStorage.getItem('px0-review-layout')) || 'vertical';
 let reviewConfig = {
   name: 'PR Review Workflow',
@@ -139,7 +140,7 @@ export function setMode(mode) {
     if (reviewView) reviewView.hidden = false;
     if (returnPill) returnPill.hidden = true;
     setLayout(currentLayout);
-    setWalkthroughSubTab(getWalkthroughSubTab());
+    loadReviewWalkthrough(false);
     renderPipeline();
     renderActiveStage();
     loadWorkflowStatus();
@@ -160,6 +161,32 @@ export function setMode(mode) {
   }
 }
 
+export function refreshReviewWorkspace() {
+  if (currentMode === 'review') {
+    loadReviewWalkthrough(false);
+  }
+}
+
+export function setAuditDrawer(open, stageIdx = null) {
+  auditDrawerOpen = !!open;
+  const drawer = $('#rv-drawer');
+  const btn = $('#btn-rv-audit-drawer');
+  if (drawer) drawer.hidden = !auditDrawerOpen;
+  if (btn) {
+    btn.classList.toggle('active', auditDrawerOpen);
+    if (btn.setAttribute) btn.setAttribute('aria-expanded', String(auditDrawerOpen));
+  }
+  if (auditDrawerOpen && typeof stageIdx === 'number') {
+    activeStageIdx = stageIdx;
+    renderPipeline();
+    renderActiveStage();
+  }
+}
+
+export function isAuditDrawerOpen() {
+  return auditDrawerOpen;
+}
+
 export function disconnectWorkflowStream() {
   setStreamTopic('review', false);
   releaseStageThread();
@@ -176,8 +203,32 @@ function releaseStageThread() {
 }
 
 export function initReviewFlow() {
+  setWalkthroughHooks({
+    getAuditState: () => {
+      const stagesList = getWorkflowStages();
+      const runStages = currentRun ? getStages(currentRun) : null;
+      const stages = (runStages && runStages.length === stagesList.length)
+        ? runStages
+        : stagesList.map(s => ({ def: s, status: 'pending' }));
+      return { stages, run: currentRun };
+    },
+    openAuditStage: (idx) => setAuditDrawer(true, idx),
+    runAudit: () => runWorkflow(0),
+    stopAudit: () => stopWorkflow(),
+    jumpToCode: (path, line, stageTitle) => {
+      lastJumpContext = { path, line, stageTitle: stageTitle || 'Review' };
+      setMode('code');
+      if (path) openFile(path, { line: line || 1 });
+    },
+    isInReviewMode: () => currentMode === 'review',
+    toggleAuditDrawer: () => setAuditDrawer(!auditDrawerOpen),
+    isAuditDrawerOpen: () => auditDrawerOpen,
+    closeAuditDrawer: () => setAuditDrawer(false)
+  });
+
   initReviewWalkthrough();
   wireModeControls();
+  wireAuditDrawerControls();
   wireLayoutControls();
   wirePipelineActions();
   wireComposeActions();
@@ -188,6 +239,13 @@ export function initReviewFlow() {
   wireWorkflowNameEditor();
   wireStreams();
   updateStagesCountBadge();
+}
+
+function wireAuditDrawerControls() {
+  const btnToggle = $('#btn-rv-audit-drawer');
+  const btnClose = $('#btn-rv-drawer-close');
+  if (btnToggle) btnToggle.onclick = () => setAuditDrawer(!auditDrawerOpen);
+  if (btnClose) btnClose.onclick = () => setAuditDrawer(false);
 }
 
 function wireModeControls() {
@@ -388,60 +446,34 @@ function renderPipeline() {
     ? runStages
     : stagesList.map(s => ({ def: s, status: 'pending' }));
 
+  const auditBtn = $('#btn-rv-audit-drawer');
+  if (auditBtn) {
+    auditBtn.classList.toggle('running', currentRun?.status === 'running');
+  }
+
   container.innerHTML = '';
   items.forEach((st, idx) => {
     const def = getDef(st);
     const title = getTitle(def) || `Stage ${idx + 1}`;
-    const question = getQuestion(def) || '';
     const status = getStatus(st);
     const isActive = idx === activeStageIdx;
 
     const card = document.createElement('div');
-    card.className = `review-stage-card ${status} ${isActive ? 'active' : ''}`;
+    card.className = `review-stage-card status-${status} ${isActive ? 'active' : ''}`;
     card.dataset.index = String(idx);
 
     const iconHtml = statusIcons[status] || statusIcons.pending;
 
     card.innerHTML = `
-      <div class="review-stage-card-icon">${iconHtml}</div>
-      <div class="review-stage-card-body">
-        <div class="review-stage-card-num">Stage ${idx + 1}</div>
-        <div class="review-stage-card-title">${esc(title)}</div>
-        <div class="review-stage-card-desc" title="${esc(question)}">${esc(question)}</div>
-      </div>
-      <div class="review-stage-card-actions">
-        <span class="review-stage-card-tag">${status}</span>
-        <button type="button" class="mini review-stage-card-edit-btn" title="Edit this stage">✏️</button>
-        <button type="button" class="mini review-stage-remove-btn" title="Remove stage from workflow" aria-label="Remove stage">&times;</button>
-      </div>
+      <span class="review-stage-icon">${iconHtml}</span>
+      <span class="review-stage-card-title">${esc(title)}</span>
     `;
 
-    card.onclick = (e) => {
-      if (e.target.closest('.review-stage-remove-btn') || e.target.closest('.review-stage-card-edit-btn')) return;
+    card.onclick = () => {
       activeStageIdx = idx;
       renderPipeline();
       renderActiveStage();
     };
-
-    const editBtn = card.querySelector('.review-stage-card-edit-btn');
-    if (editBtn) {
-      editBtn.onclick = (e) => {
-        e.stopPropagation();
-        activeStageIdx = idx;
-        renderPipeline();
-        renderActiveStage();
-        openInlineStageEditor();
-      };
-    }
-
-    const removeBtn = card.querySelector('.review-stage-remove-btn');
-    if (removeBtn) {
-      removeBtn.onclick = async (e) => {
-        e.stopPropagation();
-        await removeStage(idx);
-      };
-    }
-
     container.appendChild(card);
   });
 
@@ -451,6 +483,8 @@ function renderPipeline() {
   const btnStop = $('#btn-stop-review-flow');
   if (btnRun) btnRun.hidden = isRunning;
   if (btnStop) btnStop.hidden = !isRunning;
+
+  refreshOverviewAuditCards();
 }
 
 async function removeStage(idx) {

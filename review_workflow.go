@@ -742,7 +742,21 @@ func (s *Server) handleReviewWorkflowStream(w http.ResponseWriter, r *http.Reque
 
 // ---------------------------------------------------------------- Review Walkthrough & Understanding
 
-// ReviewWalkthroughFile holds one file's diff hunks and extracted cognitive understanding.
+// ChangedSymbol represents an actual function, type, class, or section added/modified/deleted in a diff.
+type ChangedSymbol struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`   // "func", "type", "class", "section", "selector"
+	Action string `json:"action"` // "added", "modified", "deleted"
+	Line   int    `json:"line"`
+}
+
+// ReviewCommitInfo is a compact commit entry for the Review Overview.
+type ReviewCommitInfo struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// ReviewWalkthroughFile holds one file's diff hunks and extracted structural understanding.
 type ReviewWalkthroughFile struct {
 	Path          string               `json:"path"`
 	Status        string               `json:"status"` // "M", "A", "D"
@@ -750,6 +764,7 @@ type ReviewWalkthroughFile struct {
 	Deletions     int                  `json:"deletions"`
 	Diff          string               `json:"diff"`
 	Hunks         []render.DiffHunk    `json:"hunks"`
+	Symbols       []ChangedSymbol      `json:"symbols,omitempty"`
 	Understanding *ReviewUnderstanding `json:"understanding"`
 }
 
@@ -779,6 +794,8 @@ type ReviewWalkthroughResponse struct {
 	BaseRef        string                  `json:"baseRef"`
 	HeadRef        string                  `json:"headRef"`
 	PRMode         bool                    `json:"prMode"`
+	Title          string                  `json:"title,omitempty"`
+	Commits        []ReviewCommitInfo      `json:"commits,omitempty"`
 }
 
 var (
@@ -792,7 +809,177 @@ var (
 	reFallback   = regexp.MustCompile(`(?i)(?:fallback|default:|recover\(\)|except\s*:|catch\s*\()`)
 	rePanic      = regexp.MustCompile(`(?i)(?:panic\(|fatal\(|fatalf\(|assert\()`)
 	reFuncDef    = regexp.MustCompile(`(?i)\b(?:func\s+|function\s+|class\s+|def\s+|type\s+\w+\s+(?:struct|interface))\b`)
+
+	// Symbol extraction regexes across common languages
+	reGoFunc      = regexp.MustCompile(`^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(`)
+	reGoType      = regexp.MustCompile(`^type\s+([A-Za-z_]\w*)\s+(?:struct|interface|func|\w)`)
+	reJSFunc      = regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(`)
+	reJSConstFn   = regexp.MustCompile(`^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>`)
+	reClassDecl   = regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][\w$]*)`)
+	rePyDef       = regexp.MustCompile(`^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(`)
+	reRustFn      = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)`)
+	reRustType    = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)`)
+	reMdHeading   = regexp.MustCompile(`^#{1,3}\s+(.+)$`)
+	reCSSRule     = regexp.MustCompile(`^([.#][A-Za-z_][\w-]*)(?:\s*[,{:\s])`)
+	reHTMLSection = regexp.MustCompile(`^<(?:section|aside|header|main|nav|footer|dialog|form|div)\b[^>]*\bid="([^"]+)"`)
+	reHunkCtx     = regexp.MustCompile(`^@@[^@]+@@\s*(.+)$`)
 )
+
+func matchSymbolLine(ext, line string) (name, kind string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return "", ""
+	}
+	switch ext {
+	case ".go":
+		if m := reGoFunc.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reGoType.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "type"
+		}
+	case ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx":
+		if m := reJSFunc.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reJSConstFn.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reClassDecl.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "class"
+		}
+	case ".py":
+		if m := rePyDef.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reClassDecl.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "class"
+		}
+	case ".rs":
+		if m := reRustFn.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reRustType.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "type"
+		}
+	case ".md":
+		if m := reMdHeading.FindStringSubmatch(trimmed); len(m) == 2 {
+			return truncateInsightText(m[1], 48), "section"
+		}
+	case ".css", ".scss":
+		// Only match top-level (non-indented) selectors to avoid noise
+		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			if m := reCSSRule.FindStringSubmatch(trimmed); len(m) == 2 {
+				return m[1], "selector"
+			}
+		}
+	case ".html", ".htm":
+		if m := reHTMLSection.FindStringSubmatch(trimmed); len(m) == 2 {
+			return "#" + m[1], "section"
+		}
+	}
+	return "", ""
+}
+
+// extractChangedSymbols extracts real functions, types, classes, or sections added/modified/deleted in a file's hunks.
+func extractChangedSymbols(rel string, hunks []render.DiffHunk) []ChangedSymbol {
+	ext := strings.ToLower(filepath.Ext(rel))
+	type entry struct {
+		sym ChangedSymbol
+	}
+	byName := make(map[string]*entry)
+	var order []string
+
+	record := func(name, kind, action string, line int) {
+		if name == "" {
+			return
+		}
+		if existing, ok := byName[name]; ok {
+			// If a symbol was both deleted and added, it was modified in place
+			if (existing.sym.Action == "deleted" && action == "added") ||
+				(existing.sym.Action == "added" && action == "deleted") {
+				existing.sym.Action = "modified"
+				if line > 0 {
+					existing.sym.Line = line
+				}
+			}
+			return
+		}
+		byName[name] = &entry{sym: ChangedSymbol{Name: name, Kind: kind, Action: action, Line: line}}
+		order = append(order, name)
+	}
+
+	for _, h := range hunks {
+		hunkLine := 0
+		for _, r := range h.Rows {
+			if hunkLine == 0 && r.NewLine > 0 {
+				hunkLine = r.NewLine
+			}
+			if r.Type == "add" {
+				if name, kind := matchSymbolLine(ext, r.Text); name != "" {
+					record(name, kind, "added", r.NewLine)
+				}
+			} else if r.Type == "del" {
+				if name, kind := matchSymbolLine(ext, r.Text); name != "" {
+					ln := r.OldLine
+					if hunkLine > 0 {
+						ln = hunkLine
+					}
+					record(name, kind, "deleted", ln)
+				}
+			}
+		}
+
+		// Also capture enclosing symbol from git hunk section (@@ -a,b +c,d @@ func Foo)
+		if ctxText := strings.TrimSpace(h.Section); ctxText != "" {
+			if name, kind := matchSymbolLine(ext, ctxText); name != "" {
+				record(name, kind, "modified", hunkLine)
+			}
+		}
+	}
+
+	out := make([]ChangedSymbol, 0, len(order))
+	for _, name := range order {
+		out = append(out, byName[name].sym)
+		if len(out) >= 16 {
+			break
+		}
+	}
+	return out
+}
+
+func reviewCommitList(root, baseRef, headRef string) []ReviewCommitInfo {
+	if !gitAvailable(root) {
+		return nil
+	}
+	revRange := ""
+	if baseRef != "" && headRef != "" && headRef != "working-tree" {
+		revRange = baseRef + ".." + headRef
+	} else {
+		revRange = "-n 5"
+	}
+	args := []string{"-C", root, "log", "--format=%h%x00%s", "-n", "10"}
+	if revRange != "-n 5" {
+		args = append(args, revRange)
+	} else {
+		args = []string{"-C", root, "log", "--format=%h%x00%s", "-n", "5"}
+	}
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return nil
+	}
+	var commits []ReviewCommitInfo
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\x00", 2)
+		if len(parts) == 2 {
+			commits = append(commits, ReviewCommitInfo{SHA: parts[0], Subject: parts[1]})
+		}
+	}
+	return commits
+}
 
 func truncateInsightText(s string, max int) string {
 	s = strings.TrimSpace(s)
@@ -944,36 +1131,6 @@ func extractCodeUnderstanding(rel string, hunks []render.DiffHunk) *ReviewUnders
 		}
 	}
 
-	// If no function definition was caught, capture main contiguous block
-	if len(und.CoreLogic) == 0 && len(addedRows) > 0 {
-		firstLine := addedRows[0].row.NewLine
-		lastLine := addedRows[len(addedRows)-1].row.NewLine
-		snippet := truncateInsightText(strings.TrimSpace(addedRows[0].row.Text), 90)
-		und.CoreLogic = append(und.CoreLogic, CodeInsightItem{
-			Line:        firstLine,
-			EndLine:     lastLine,
-			Kind:        "core",
-			Text:        snippet,
-			Explanation: fmt.Sprintf("Primary modification block (Lines %d–%d)", firstLine, lastLine),
-		})
-	}
-
-	parts := []string{}
-	if len(und.FastReturns) > 0 {
-		parts = append(parts, fmt.Sprintf("%d fast return%s", len(und.FastReturns), pluralS(len(und.FastReturns))))
-	}
-	if len(und.EdgeCases) > 0 {
-		parts = append(parts, fmt.Sprintf("%d edge case%s", len(und.EdgeCases), pluralS(len(und.EdgeCases))))
-	}
-	if len(und.CoreLogic) > 0 {
-		parts = append(parts, fmt.Sprintf("%d core change%s", len(und.CoreLogic), pluralS(len(und.CoreLogic))))
-	}
-	if len(parts) > 0 {
-		und.Summary = fmt.Sprintf("Surfaces %s across modified hunks.", strings.Join(parts, ", "))
-	} else {
-		und.Summary = fmt.Sprintf("Modified %d line%s in this file.", len(addedRows), pluralS(len(addedRows)))
-	}
-
 	return und
 }
 
@@ -1068,7 +1225,22 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 
 		totalAdditions += addCount
 		totalDeletions += delCount
+		symbols := extractChangedSymbols(target.path, hunks)
 		und := extractCodeUnderstanding(target.path, hunks)
+		if len(symbols) > 0 {
+			names := make([]string, 0, min(len(symbols), 4))
+			for _, sym := range symbols {
+				if len(names) < 4 {
+					names = append(names, sym.Name)
+				}
+			}
+			und.Summary = "Touches " + strings.Join(names, ", ")
+			if len(symbols) > 4 {
+				und.Summary += fmt.Sprintf(" (+%d more)", len(symbols)-4)
+			}
+		} else {
+			und.Summary = fmt.Sprintf("+%d / -%d lines", addCount, delCount)
+		}
 
 		walkthroughFiles = append(walkthroughFiles, ReviewWalkthroughFile{
 			Path:          target.path,
@@ -1077,8 +1249,19 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 			Deletions:     delCount,
 			Diff:          diffText,
 			Hunks:         hunks,
+			Symbols:       symbols,
 			Understanding: und,
 		})
+	}
+
+	commits := reviewCommitList(root, baseRef, headRef)
+	title := ""
+	if isPR && s.pr != nil {
+		s.pr.mu.Lock()
+		title = s.pr.meta.Title
+		s.pr.mu.Unlock()
+	} else if len(commits) > 0 {
+		title = commits[0].Subject
 	}
 
 	writeJSON(w, ReviewWalkthroughResponse{
@@ -1089,5 +1272,7 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 		BaseRef:        baseRef,
 		HeadRef:        headRef,
 		PRMode:         isPR,
+		Title:          title,
+		Commits:        commits,
 	})
 }
