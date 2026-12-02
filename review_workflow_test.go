@@ -843,3 +843,55 @@ func TestHandleCodeUnderstanding(t *testing.T) {
 		t.Fatalf("unexpected changes response: %+v", resp2)
 	}
 }
+
+func TestExtractFindingsFromReplyAndDismiss(t *testing.T) {
+	replyJSON := "Analysis complete.\n```px0-findings\n" +
+		`[{"severity":"blocker","path":"server.go","line":42,"title":"Missing nil check","body":"s.pr can be nil","suggestedFix":"Guard s.pr before dereferencing"}]` +
+		"\n```"
+	findings := extractFindingsFromReply("architecture", "Architecture & Quality", replyJSON)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding from JSON block, got %d", len(findings))
+	}
+	f := findings[0]
+	if f.Severity != "blocker" || f.Path != "server.go" || f.Line != 42 || f.Title != "Missing nil check" || f.SuggestedFix == "" {
+		t.Fatalf("unexpected parsed finding: %+v", f)
+	}
+
+	// Fallback markdown citation parser
+	replyMd := "Findings:\n- **Critical** race condition in `agent.go:128` when writing map without lock.\n- Minor naming nit in `web/src/main.js:15`.\n"
+	mdFindings := extractFindingsFromReply("performance", "Performance Impact", replyMd)
+	if len(mdFindings) != 2 {
+		t.Fatalf("expected 2 fallback findings, got %d", len(mdFindings))
+	}
+	if mdFindings[0].Severity != "blocker" || mdFindings[0].Path != "agent.go" || mdFindings[0].Line != 128 {
+		t.Fatalf("unexpected first fallback finding: %+v", mdFindings[0])
+	}
+	if mdFindings[1].Severity != "nit" || mdFindings[1].Path != "web/src/main.js" || mdFindings[1].Line != 15 {
+		t.Fatalf("unexpected second fallback finding: %+v", mdFindings[1])
+	}
+
+	// Dismiss endpoint
+	dir := t.TempDir()
+	ix := NewIndex(dir)
+	ix.Build()
+	s := &Server{ix: ix}
+	s.reviewFlow = newReviewWorkflowManager(s)
+	s.reviewFlow.run = &ReviewWorkflowRun{
+		ID:       "wf-1",
+		Status:   "completed",
+		Findings: findings,
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/review-workflow/finding/dismiss", strings.NewReader(`{"id":"f-architecture-1","dismissed":true}`))
+	req.Host = "127.0.0.1:7777"
+	req.Header.Set("Origin", "http://127.0.0.1:7777")
+	rec := httptest.NewRecorder()
+	s.handleReviewFindingDismiss(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 dismissing finding, got %d: %s", rec.Code, rec.Body.String())
+	}
+	runAfter := s.reviewFlow.getRun()
+	if !runAfter.Findings[0].Dismissed {
+		t.Fatalf("expected finding to be dismissed")
+	}
+}

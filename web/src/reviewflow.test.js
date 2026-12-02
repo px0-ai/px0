@@ -137,6 +137,8 @@ test('classifies housekeeping files and orders story chapters by comprehension',
   assert.equal(classifyFileRole('web/index.html'), 'ui');
   assert.equal(classifyFileRole('server_test.go'), 'tests');
   assert.equal(classifyFileRole('README.md'), 'config');
+  assert.equal(classifyFileRole('scripts/deploy.sh'), 'other');
+  assert.equal(classifyFileRole('VERSION'), 'other');
 
   const { chapters, housekeeping } = buildStoryChapters([
     { path: 'README.md', additions: 5, deletions: 1 },
@@ -144,10 +146,11 @@ test('classifies housekeeping files and orders story chapters by comprehension',
     { path: 'go.sum', additions: 40, deletions: 10 },
     { path: 'web/style.css', additions: 12, deletions: 3 },
     { path: 'server.go', additions: 30, deletions: 5 },
-    { path: 'types.go', additions: 15, deletions: 0 }
+    { path: 'types.go', additions: 15, deletions: 0 },
+    { path: 'VERSION', additions: 1, deletions: 1 }
   ]);
 
-  assert.deepEqual(chapters.map(c => c.id), ['types', 'core', 'ui', 'tests', 'config']);
+  assert.deepEqual(chapters.map(c => c.id), ['types', 'core', 'ui', 'tests', 'config', 'other']);
   assert.deepEqual(housekeeping.map(f => f.path), ['go.sum']);
 });
 

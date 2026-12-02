@@ -9,18 +9,23 @@ let diffMode = (typeof localStorage !== 'undefined' && localStorage.getItem('px0
 let activeView = 'overview'; // 'overview' | 'chapter:<id>' | 'file:<path>' | 'housekeeping'
 let reviewedFiles = new Set();
 let expandedReviewed = new Set();
+let expandedDiffs = new Set(); // files whose raw code diff is currently expanded
 let housekeepingOpen = false;
 let focusedFileIdx = 0;
 
-// Inline PR comments state (both posted forge review comments and local drafts)
+// Inline review comments state (posted forge comments, PR drafts, or local review comments)
 let prDraftComments = [];
 let prReviewComments = [];
 let activeComposer = null; // { path, line, side } | null
 let activeReplyTo = null;  // commentId | null
+let findingFilter = 'all'; // 'all' | 'blocker' | 'warning' | 'question' | 'nit'
+let showDismissedFindings = false;
 
 // Callbacks injected by reviewflow.js to avoid circular imports
 let hooks = {
-  getAuditState: () => ({ stages: [], run: null, stale: false, staleReason: '' }),
+  getAuditState: () => ({ stages: [], run: null, findings: [], stale: false, staleReason: '' }),
+  dismissFinding: async () => {},
+  fixWithAI: () => {},
   openAuditStage: () => {},
   runAudit: () => {},
   stopAudit: () => {},
@@ -62,9 +67,23 @@ export function isHousekeepingFile(path) {
   return false;
 }
 
+const CORE_CODE_EXTS = new Set([
+  '.go', '.py', '.rs', '.js', '.mjs', '.cjs', '.ts',
+  '.java', '.kt', '.kts', '.scala', '.groovy',
+  '.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh',
+  '.cs', '.fs', '.vb',
+  '.rb', '.php', '.pl', '.pm',
+  '.swift', '.m', '.mm', '.dart',
+  '.ex', '.exs', '.erl', '.hrl', '.clj', '.cljs',
+  '.hs', '.ml', '.mli', '.ocaml', '.elm',
+  '.lua', '.zig', '.nim', '.v', '.r', '.jl', '.sol'
+]);
+
 export function classifyFileRole(path) {
   const lower = (path || '').toLowerCase();
   const base = lower.split('/').pop() || lower;
+  const dotIdx = base.lastIndexOf('.');
+  const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
 
   if (
     base.includes('_test.') || base.includes('.test.') || base.includes('.spec.') ||
@@ -93,7 +112,10 @@ export function classifyFileRole(path) {
   ) {
     return 'config';
   }
-  return 'core';
+  if (CORE_CODE_EXTS.has(ext)) {
+    return 'core';
+  }
+  return 'other';
 }
 
 export function computeFileRisk(file) {
@@ -125,7 +147,8 @@ const ROLE_META = {
   core:   { title: 'Core Logic & Backend',     order: 2 },
   ui:     { title: 'UI & Presentation',        order: 3 },
   tests:  { title: 'Tests & Verification',     order: 4 },
-  config: { title: 'Docs & Configuration',     order: 5 }
+  config: { title: 'Docs & Configuration',     order: 5 },
+  other:  { title: 'Other Files',              order: 6 }
 };
 
 export function buildStoryChapters(files) {
@@ -144,9 +167,9 @@ export function buildStoryChapters(files) {
   }
 
   const chapters = [];
-  const sortedRoles = [...buckets.keys()].sort((a, b) => (ROLE_META[a]?.order || 99) - (ROLE_META[b]?.order || 99));
+  const sortedRoles = Object.keys(ROLE_META).sort((a, b) => ROLE_META[a].order - ROLE_META[b].order);
   for (const role of sortedRoles) {
-    const list = buckets.get(role);
+    const list = buckets.get(role) || [];
     const additions = list.reduce((s, f) => s + (f.additions || 0), 0);
     const deletions = list.reduce((s, f) => s + (f.deletions || 0), 0);
     const symNames = [];
@@ -162,7 +185,9 @@ export function buildStoryChapters(files) {
       return r.score > best.score ? r : best;
     }, { score: 0, level: 'low' });
 
-    let brief = `${list.length} file${list.length === 1 ? '' : 's'} (+${additions} -${deletions})`;
+    let brief = list.length === 0
+      ? 'No changes, findings, or review comments in this section.'
+      : `${list.length} file${list.length === 1 ? '' : 's'} (+${additions} -${deletions})`;
     if (symNames.length > 0) {
       brief += ` · Touches ${symNames.join(', ')}`;
     }
@@ -232,11 +257,38 @@ export function toggleFileReviewed(path, advanceFocus = false) {
   }
 }
 
-// ---------- PR Inline Comments ----------
+// ---------- PR & Local Inline Comments ----------
+
+function localCommentsStorageKey() {
+  const scope = `${walkthroughData?.baseRef || 'base'}..${walkthroughData?.headRef || 'head'}`;
+  return `px0-rv-local-comments:${S.meta?.name || 'repo'}:${scope}`;
+}
+
+function loadLocalComments() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(localCommentsStorageKey());
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalComments(list) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(localCommentsStorageKey(), JSON.stringify(list || []));
+  } catch {}
+}
+
+function isPRSessionActive() {
+  return !!(S.meta?.pr || walkthroughData?.prMode);
+}
 
 async function loadPRCommentsForReview() {
-  if (!S.meta?.pr && !walkthroughData?.prMode) {
-    prDraftComments = [];
+  if (!isPRSessionActive()) {
+    prDraftComments = loadLocalComments();
     prReviewComments = [];
     return;
   }
@@ -264,6 +316,48 @@ function getLineComments(path, line, side) {
 function countFileComments(path) {
   return prReviewComments.filter(c => c.path === path).length +
          prDraftComments.filter(c => c.path === path).length;
+}
+
+function getAllFindings() {
+  const state = hooks.getAuditState ? hooks.getAuditState() : {};
+  return state?.findings || [];
+}
+
+function getLineFindings(path, line) {
+  if (!line || line <= 0) return [];
+  return getAllFindings().filter(f => !f.dismissed && f.path === path && Number(f.line) === Number(line));
+}
+
+function countFileFindings(path) {
+  return getAllFindings().filter(f => !f.dismissed && f.path === path).length;
+}
+
+function buildFixInstructionForFinding(f) {
+  const parts = [`Fix this review finding at ${f.path}:${f.line || 1}: ${f.title}`];
+  if (f.body && f.body !== f.title) parts.push(f.body);
+  if (f.suggestedFix) parts.push(`Suggested fix: ${f.suggestedFix}`);
+  return parts.join('\n\n');
+}
+
+function buildFixInstructionForComment(path, line, body) {
+  return `Address this review comment at ${path}:${line || 1}:\n\n${body}`;
+}
+
+function jumpToReviewFileLine(targetPath, targetLine) {
+  if (!targetPath) return;
+  expandedDiffs.add(targetPath);
+  activeView = `file:${targetPath}`;
+  focusedFileIdx = 0;
+  renderRail();
+  renderCanvas();
+  setTimeout(() => {
+    const row = document.querySelector(`.rv-diff-row[data-new-line="${targetLine}"]`);
+    if (row) {
+      row.classList.add('highlight');
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => row.classList.remove('highlight'), 2200);
+    }
+  }, 30);
 }
 
 // ---------- Lifecycle & Wiring ----------
@@ -366,14 +460,14 @@ export async function loadReviewWalkthrough(showFeedback = false) {
 }
 
 export function refreshOverviewAuditCards() {
-  if (activeView === 'overview' && walkthroughData) {
+  if (walkthroughData) {
     renderCanvas();
   }
 }
 
 function viewStillExists(view) {
   if (!walkthroughData?.files) return false;
-  if (view === 'overview') return true;
+  if (view === 'overview' || view === 'comments') return true;
   if (view === 'housekeeping') return buildStoryChapters(walkthroughData.files).housekeeping.length > 0;
   if (view.startsWith('chapter:')) {
     const id = view.slice('chapter:'.length);
@@ -438,15 +532,27 @@ function renderRail() {
     return;
   }
 
+  const totalActiveFindings = getAllFindings().filter(f => !f.dismissed).length;
+  const totalHumanComments = prReviewComments.length + prDraftComments.length;
+  const totalCommentsAndAI = totalActiveFindings + totalHumanComments;
+
   const { chapters, housekeeping } = buildStoryChapters(files);
-  const narrowOpts = [`<option value="overview"${activeView === 'overview' ? ' selected' : ''}>Overview & What Changed</option>`];
+  const narrowOpts = [
+    `<option value="overview"${activeView === 'overview' ? ' selected' : ''}>Overview</option>`,
+    `<option value="comments"${activeView === 'comments' ? ' selected' : ''}>Comments & AI (${totalCommentsAndAI})</option>`
+  ];
 
   let html = `
     <div class="rv-rail-section">
-      <div class="rv-rail-heading"><span>Overview</span></div>
+      <div class="rv-rail-heading"><span>Review</span></div>
       <button type="button" class="rv-rail-item${activeView === 'overview' ? ' active' : ''}" data-view="overview">
         <span class="rv-rail-icon">●</span>
-        <span class="rv-rail-label">Summary &amp; Symbols</span>
+        <span class="rv-rail-label">Overview</span>
+      </button>
+      <button type="button" class="rv-rail-item${activeView === 'comments' ? ' active' : ''}" data-view="comments">
+        <span class="rv-rail-icon">✦</span>
+        <span class="rv-rail-label">Comments &amp; AI</span>
+        <span class="rv-rail-meta"><span>${totalCommentsAndAI}</span></span>
       </button>
     </div>
   `;
@@ -455,16 +561,17 @@ function renderRail() {
     html += `<div class="rv-rail-section"><div class="rv-rail-heading"><span>Story Chapters</span><span>${chapters.length}</span></div>`;
     chapters.forEach((ch, idx) => {
       const viewId = `chapter:${ch.id}`;
-      const allReviewed = ch.files.every(f => reviewedFiles.has(f.path));
+      const isEmpty = ch.files.length === 0;
+      const allReviewed = !isEmpty && ch.files.every(f => reviewedFiles.has(f.path));
       const revCount = ch.files.filter(f => reviewedFiles.has(f.path)).length;
-      const riskDot = ch.riskLevel === 'high'
+      const riskDot = !isEmpty && ch.riskLevel === 'high'
         ? '<span class="rv-risk-dot high" title="High risk signals"></span>'
         : '';
       html += `
-        <button type="button" class="rv-rail-item${activeView === viewId ? ' active' : ''}${allReviewed ? ' reviewed' : ''}" data-view="${esc(viewId)}">
+        <button type="button" class="rv-rail-item${activeView === viewId ? ' active' : ''}${allReviewed ? ' reviewed' : ''}${isEmpty ? ' is-empty' : ''}" data-view="${esc(viewId)}">
           <span class="rv-rail-icon">${allReviewed ? '✓' : (idx + 1)}</span>
           <span class="rv-rail-label">${esc(ch.title)}</span>
-          <span class="rv-rail-meta">${riskDot}<span>${revCount}/${ch.files.length}</span></span>
+          <span class="rv-rail-meta">${riskDot}<span>${isEmpty ? '0' : `${revCount}/${ch.files.length}`}</span></span>
         </button>
       `;
       narrowOpts.push(`<option value="${esc(viewId)}"${activeView === viewId ? ' selected' : ''}>${idx + 1}. ${esc(ch.title)} (${ch.files.length})</option>`);
@@ -585,7 +692,274 @@ function renderCanvas() {
     return;
   }
 
+  if (activeView === 'comments') {
+    renderCommentsFeedView(inner, files);
+    return;
+  }
+
   renderFilesView(inner, files);
+}
+
+function renderCommentsFeedHtml(targetFiles, { showHeader = true } = {}) {
+  const pathSet = new Set((targetFiles || []).map(f => f.path));
+  const { run, findings: allFindingsRaw } = hooks.getAuditState();
+  const isRunning = run?.status === 'running';
+  const hasRun = !!run;
+  const sectionFindings = (allFindingsRaw || []).filter(f => !f.dismissed && pathSet.has(f.path));
+  const sectionPosted = prReviewComments.filter(c => pathSet.has(c.path));
+  const sectionDrafts = prDraftComments.filter(c => pathSet.has(c.path));
+  const totalCount = sectionFindings.length + sectionPosted.length + sectionDrafts.length;
+
+  let aiStatusBarHtml = '';
+  if (isRunning) {
+    aiStatusBarHtml = `
+      <div class="rv-ai-feed-banner is-running">
+        <span class="review-spinner"></span>
+        <span><strong>AI Review is running…</strong> Comments and suggested fixes will appear here automatically.</span>
+        <button type="button" class="rv-btn-secondary rv-feed-open-audit">Watch Live</button>
+      </div>
+    `;
+  } else if (!hasRun) {
+    aiStatusBarHtml = `
+      <div class="rv-ai-feed-banner">
+        <div>
+          <strong>No AI review comments yet</strong>
+          <p>Run AI Review to generate line-anchored comments, risks, and one-click fixes without reading every line.</p>
+        </div>
+        <button type="button" class="rv-btn-primary rv-feed-run-ai">Run AI Review</button>
+      </div>
+    `;
+  } else if (sectionFindings.length === 0) {
+    aiStatusBarHtml = `
+      <div class="rv-ai-feed-banner is-clean">
+        <span>✓ <strong>AI Review found no issues</strong> in ${targetFiles.length === 1 ? 'this file' : 'this section'}.</span>
+        <button type="button" class="rv-btn-secondary rv-feed-open-audit">View AI Notes</button>
+      </div>
+    `;
+  }
+
+  const aiCardsHtml = sectionFindings.map(f => `
+    <div class="rv-finding-card sev-${esc(f.severity || 'warning')}">
+      <div class="rv-finding-top">
+        <span class="rv-sev-badge sev-${esc(f.severity || 'warning')}">AI · ${esc(f.severity || 'warning')}</span>
+        <button type="button" class="rv-finding-loc rv-feed-jump" data-jump-file="${esc(f.path)}" data-jump-line="${f.line || 1}">${esc(f.path)}:${f.line || 1}</button>
+        <span class="rv-finding-stage">${esc(f.stageTitle || 'AI Reviewer')}</span>
+      </div>
+      <div class="rv-finding-title">${esc(f.title)}</div>
+      ${f.body && f.body !== f.title ? `<div class="rv-finding-body">${esc(f.body)}</div>` : ''}
+      ${f.suggestedFix ? `<div class="rv-finding-fix"><strong>Suggested fix:</strong> ${esc(f.suggestedFix)}</div>` : ''}
+      <div class="rv-finding-actions">
+        <button type="button" class="rv-finding-btn primary rv-feed-finding-fix" data-finding-id="${esc(f.id)}" data-apply-now="true">Fix with AI</button>
+        <button type="button" class="rv-finding-btn rv-feed-finding-fix" data-finding-id="${esc(f.id)}" data-apply-now="false">+ Fix Batch</button>
+        <button type="button" class="rv-finding-btn rv-feed-finding-dismiss" data-finding-id="${esc(f.id)}">Dismiss</button>
+      </div>
+    </div>
+  `).join('');
+
+  const humanCardsHtml = [
+    ...sectionPosted.map(c => `
+      <div class="rv-finding-card rv-human-comment-card">
+        <div class="rv-finding-top">
+          <span class="rv-sev-badge sev-question">${esc(c.author || 'Reviewer')}</span>
+          <button type="button" class="rv-finding-loc rv-feed-jump" data-jump-file="${esc(c.path)}" data-jump-line="${c.line || 1}">${esc(c.path)}:${c.line || 1}</button>
+          <span class="rv-finding-stage">PR Comment</span>
+        </div>
+        <div class="rv-finding-body">${esc(c.body || '')}</div>
+        <div class="rv-finding-actions">
+          <button type="button" class="rv-finding-btn primary rv-feed-comment-fix" data-path="${esc(c.path)}" data-line="${c.line || 1}" data-body="${esc(c.body || '')}" data-apply-now="true">Fix with AI</button>
+          <button type="button" class="rv-finding-btn rv-feed-comment-fix" data-path="${esc(c.path)}" data-line="${c.line || 1}" data-body="${esc(c.body || '')}" data-apply-now="false">+ Fix Batch</button>
+        </div>
+      </div>
+    `),
+    ...sectionDrafts.map(d => `
+      <div class="rv-finding-card rv-human-comment-card">
+        <div class="rv-finding-top">
+          <span class="rv-sev-badge sev-nit">${isPRSessionActive() ? 'Draft Comment' : 'Your Comment'}</span>
+          <button type="button" class="rv-finding-loc rv-feed-jump" data-jump-file="${esc(d.path)}" data-jump-line="${d.line || 1}">${esc(d.path)}:${d.line || 1}</button>
+        </div>
+        <div class="rv-finding-body">${esc(d.body || '')}</div>
+        <div class="rv-finding-actions">
+          <button type="button" class="rv-finding-btn primary rv-feed-comment-fix" data-path="${esc(d.path)}" data-line="${d.line || 1}" data-body="${esc(d.body || '')}" data-apply-now="true">Fix with AI</button>
+          <button type="button" class="rv-finding-btn rv-feed-comment-fix" data-path="${esc(d.path)}" data-line="${d.line || 1}" data-body="${esc(d.body || '')}" data-apply-now="false">+ Fix Batch</button>
+          <button type="button" class="rv-finding-btn rv-feed-del-draft" data-draft-id="${esc(String(d.id))}">Delete</button>
+        </div>
+      </div>
+    `)
+  ].join('');
+
+  return `
+    <section class="rv-comments-panel">
+      ${showHeader ? `
+        <div class="rv-section-head">
+          <h3 class="rv-section-title">Comments &amp; AI Review (${totalCount})</h3>
+          <span class="rv-comments-sub">${sectionFindings.length} AI · ${sectionPosted.length + sectionDrafts.length} human</span>
+        </div>
+      ` : ''}
+      ${aiStatusBarHtml}
+      ${totalCount > 0 ? `<div class="rv-findings-list">${aiCardsHtml}${humanCardsHtml}</div>` : ''}
+    </section>
+  `;
+}
+
+function wireCommentsFeedEvents(rootEl) {
+  const allFindings = getAllFindings();
+  rootEl.querySelectorAll('.rv-feed-run-ai').forEach(btn => {
+    btn.onclick = () => {
+      hooks.openAuditStage(0);
+      hooks.runAudit();
+    };
+  });
+  rootEl.querySelectorAll('.rv-feed-open-audit').forEach(btn => {
+    btn.onclick = () => hooks.openAuditStage(0);
+  });
+  rootEl.querySelectorAll('.rv-feed-jump').forEach(btn => {
+    btn.onclick = () => jumpToReviewFileLine(btn.dataset.jumpFile, parseInt(btn.dataset.jumpLine || '1', 10));
+  });
+  rootEl.querySelectorAll('.rv-feed-finding-fix').forEach(btn => {
+    btn.onclick = () => {
+      const f = allFindings.find(x => x.id === btn.dataset.findingId);
+      if (f) {
+        hooks.fixWithAI({
+          path: f.path,
+          line: f.line || 1,
+          instruction: buildFixInstructionForFinding(f),
+          applyNow: btn.dataset.applyNow === 'true'
+        });
+      }
+    };
+  });
+  rootEl.querySelectorAll('.rv-feed-finding-dismiss').forEach(btn => {
+    btn.onclick = () => {
+      if (btn.dataset.findingId) hooks.dismissFinding(btn.dataset.findingId, true);
+    };
+  });
+  rootEl.querySelectorAll('.rv-feed-comment-fix').forEach(btn => {
+    btn.onclick = () => {
+      const p = btn.dataset.path;
+      const ln = parseInt(btn.dataset.line || '1', 10);
+      const body = btn.dataset.body || '';
+      if (p) {
+        hooks.fixWithAI({
+          path: p,
+          line: ln,
+          instruction: buildFixInstructionForComment(p, ln, body),
+          applyNow: btn.dataset.applyNow === 'true'
+        });
+      }
+    };
+  });
+  rootEl.querySelectorAll('.rv-feed-del-draft').forEach(btn => {
+    btn.onclick = async () => {
+      await deleteCommentById(btn.dataset.draftId);
+    };
+  });
+}
+
+async function deleteCommentById(id) {
+  if (!id) return;
+  if (!isPRSessionActive()) {
+    prDraftComments = prDraftComments.filter(c => String(c.id) !== String(id));
+    saveLocalComments(prDraftComments);
+    renderRail();
+    renderCanvas();
+    return;
+  }
+  try {
+    await fetch(`/api/pr/comments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    prDraftComments = prDraftComments.filter(c => String(c.id) !== String(id));
+    renderRail();
+    renderCanvas();
+    refreshPRMeta();
+  } catch (err) {
+    showToast('!', err.message || 'Failed to delete comment');
+  }
+}
+
+function renderCommentsFeedView(inner, files) {
+  const firstFile = files[0]?.path || '';
+  inner.innerHTML = `
+    <div class="rv-chapter-head">
+      <div class="rv-chapter-head-info">
+        <h2 class="rv-chapter-title">Comments &amp; AI Review</h2>
+        <p class="rv-chapter-brief">Review AI findings and human comments across all ${files.length} changed file${files.length === 1 ? '' : 's'}, and fix them directly with AI threads.</p>
+      </div>
+      <div class="rv-chapter-nav">
+        <button type="button" class="rv-btn-secondary" data-nav-view="overview">← Overview</button>
+      </div>
+    </div>
+
+    ${renderCommentsFeedHtml(files, { showHeader: true })}
+
+    <section class="rv-quick-comment-box">
+      <div class="rv-section-head">
+        <h3 class="rv-section-title">Leave a Review Comment</h3>
+      </div>
+      <div class="rv-quick-comment-row">
+        <select id="rv-quick-comment-file" class="rv-quick-select">
+          ${files.map(f => `<option value="${esc(f.path)}">${esc(f.path)}</option>`).join('')}
+        </select>
+        <input type="number" id="rv-quick-comment-line" class="rv-quick-line" min="1" value="1" placeholder="Line" title="Line number">
+      </div>
+      <textarea id="rv-quick-comment-body" class="rv-inline-composer-input" rows="3" placeholder="Describe an issue or requested change..."></textarea>
+      <div class="rv-quick-comment-actions">
+        <button type="button" class="rv-btn-secondary" id="rv-quick-comment-add">Add Comment</button>
+        <button type="button" class="rv-btn-primary" id="rv-quick-comment-fix">Add &amp; Fix with AI</button>
+      </div>
+    </section>
+  `;
+
+  wireCommentsFeedEvents(inner);
+  inner.querySelectorAll('[data-nav-view]').forEach(btn => {
+    btn.onclick = () => {
+      activeView = btn.dataset.navView;
+      renderRail();
+      renderCanvas();
+    };
+  });
+
+  const submitQuick = async (fixNow) => {
+    const fileSel = inner.querySelector('#rv-quick-comment-file');
+    const lineIn = inner.querySelector('#rv-quick-comment-line');
+    const bodyIn = inner.querySelector('#rv-quick-comment-body');
+    const path = fileSel?.value || firstFile;
+    const line = Math.max(1, parseInt(lineIn?.value || '1', 10) || 1);
+    const body = bodyIn?.value?.trim() || '';
+    if (!path || !body) return;
+    await addReviewComment({ path, line, side: 'RIGHT', body });
+    if (bodyIn) bodyIn.value = '';
+    if (fixNow) {
+      hooks.fixWithAI({ path, line, instruction: buildFixInstructionForComment(path, line, body), applyNow: true });
+    }
+  };
+  const btnAdd = inner.querySelector('#rv-quick-comment-add');
+  const btnFix = inner.querySelector('#rv-quick-comment-fix');
+  if (btnAdd) btnAdd.onclick = () => submitQuick(false);
+  if (btnFix) btnFix.onclick = () => submitQuick(true);
+}
+
+async function addReviewComment({ path, line, side = 'RIGHT', body }) {
+  if (!isPRSessionActive()) {
+    const localItem = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      path,
+      line,
+      side,
+      body,
+      local: true
+    };
+    prDraftComments.push(localItem);
+    saveLocalComments(prDraftComments);
+    renderRail();
+    renderCanvas();
+    showToast('Comment added', `${path}:${line}`, 1500);
+    return localItem;
+  }
+  const created = await apiPostJson('/api/pr/comments', { path, line, side, body });
+  prDraftComments.push(created);
+  renderRail();
+  renderCanvas();
+  refreshPRMeta();
+  return created;
 }
 
 function renderOverview(inner, files) {
@@ -610,13 +984,64 @@ function renderOverview(inner, files) {
     ? `Pull Request #${pr.number} · ${walkthroughData.baseRef || 'base'} → ${walkthroughData.headRef || 'head'}`
     : `${walkthroughData.baseRef || 'HEAD'} → ${walkthroughData.headRef || 'working-tree'}`;
   const title = pr?.title || walkthroughData.title || `Reviewing ${files.length} changed file${files.length === 1 ? '' : 's'}`;
-  const firstChapter = chapters[0];
+  const firstChapter = chapters.find(c => c.files.length > 0) || chapters[0];
   const commits = walkthroughData.commits || [];
 
-  const { stages, run, stale, staleReason } = hooks.getAuditState();
+  const { stages, run, findings: allFindingsRaw, stale, staleReason } = hooks.getAuditState();
+  const allFindings = allFindingsRaw || [];
+  const activeFindings = allFindings.filter(f => !f.dismissed);
+  const dismissedCount = allFindings.length - activeFindings.length;
+  const visibleFindings = allFindings.filter(f => {
+    if (!showDismissedFindings && f.dismissed) return false;
+    if (findingFilter !== 'all' && f.severity !== findingFilter) return false;
+    return true;
+  });
+  const sevCounts = {
+    blocker: activeFindings.filter(f => f.severity === 'blocker').length,
+    warning: activeFindings.filter(f => f.severity === 'warning').length,
+    question: activeFindings.filter(f => f.severity === 'question').length,
+    nit: activeFindings.filter(f => f.severity === 'nit').length
+  };
+  const isPRSession = !!(S.meta?.pr || walkthroughData?.prMode);
   const isRunning = run?.status === 'running';
   const hasPrevRun = !!run && !isRunning;
   const auditBtnLabel = isRunning ? 'Stop AI Audit' : (stale || hasPrevRun ? 'Rerun Analysis' : 'Run AI Audit');
+
+  const findingsTriageHtml = allFindings.length > 0 ? `
+    <section class="rv-section-block rv-findings-section">
+      <div class="rv-section-head">
+        <h2 class="rv-section-title">Findings Triage (${activeFindings.length} open)</h2>
+        <div class="rv-findings-filters" role="group" aria-label="Filter findings">
+          <button type="button" class="rv-filter-chip${findingFilter === 'all' ? ' active' : ''}" data-finding-filter="all">All (${activeFindings.length})</button>
+          ${sevCounts.blocker > 0 ? `<button type="button" class="rv-filter-chip sev-blocker${findingFilter === 'blocker' ? ' active' : ''}" data-finding-filter="blocker">Blockers (${sevCounts.blocker})</button>` : ''}
+          ${sevCounts.warning > 0 ? `<button type="button" class="rv-filter-chip sev-warning${findingFilter === 'warning' ? ' active' : ''}" data-finding-filter="warning">Warnings (${sevCounts.warning})</button>` : ''}
+          ${sevCounts.question > 0 ? `<button type="button" class="rv-filter-chip sev-question${findingFilter === 'question' ? ' active' : ''}" data-finding-filter="question">Questions (${sevCounts.question})</button>` : ''}
+          ${sevCounts.nit > 0 ? `<button type="button" class="rv-filter-chip sev-nit${findingFilter === 'nit' ? ' active' : ''}" data-finding-filter="nit">Nits (${sevCounts.nit})</button>` : ''}
+          ${dismissedCount > 0 ? `<button type="button" class="rv-filter-chip${showDismissedFindings ? ' active' : ''}" id="rv-toggle-dismissed">${showDismissedFindings ? 'Hide' : 'Show'} dismissed (${dismissedCount})</button>` : ''}
+        </div>
+      </div>
+      <div class="rv-findings-list">
+        ${visibleFindings.length === 0 ? `<div class="rv-findings-empty">No findings match this filter.</div>` : visibleFindings.map(f => `
+          <div class="rv-finding-card sev-${esc(f.severity || 'warning')}${f.dismissed ? ' is-dismissed' : ''}" data-finding-id="${esc(f.id)}">
+            <div class="rv-finding-top">
+              <span class="rv-sev-badge sev-${esc(f.severity || 'warning')}">${esc(f.severity || 'warning')}</span>
+              <button type="button" class="rv-finding-loc" data-jump-file="${esc(f.path)}" data-jump-line="${f.line || 1}" title="Jump to ${esc(f.path)}:${f.line || 1}">${esc(f.path)}:${f.line || 1}</button>
+              <span class="rv-finding-stage">${esc(f.stageTitle || '')}</span>
+            </div>
+            <div class="rv-finding-title">${esc(f.title)}</div>
+            ${f.body && f.body !== f.title ? `<div class="rv-finding-body">${esc(f.body)}</div>` : ''}
+            ${f.suggestedFix ? `<div class="rv-finding-fix"><strong>Suggested fix:</strong> ${esc(f.suggestedFix)}</div>` : ''}
+            <div class="rv-finding-actions">
+              <button type="button" class="rv-finding-btn primary rv-finding-fix-now" data-finding-id="${esc(f.id)}" title="Apply fix now in a px0 Agent Thread">Fix with AI</button>
+              <button type="button" class="rv-finding-btn rv-finding-fix-batch" data-finding-id="${esc(f.id)}" title="Queue into Batch Fixes in Threads">+ Fix Batch</button>
+              ${isPRSession ? `<button type="button" class="rv-finding-btn rv-finding-add-pr-comment" data-finding-id="${esc(f.id)}" title="Add as a draft inline PR comment">Add PR Comment</button>` : ''}
+              <button type="button" class="rv-finding-btn rv-finding-dismiss" data-finding-id="${esc(f.id)}" data-dismiss-next="${f.dismissed ? 'false' : 'true'}">${f.dismissed ? 'Restore' : 'Dismiss'}</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </section>
+  ` : '';
 
   const staleOverviewHtml = stale ? `
     <div class="rv-stale-banner rv-stale-overview" role="status">
@@ -628,123 +1053,68 @@ function renderOverview(inner, files) {
     </div>
   ` : '';
 
-  const commitsHtml = commits.length > 0 ? `
-    <div class="rv-commits-list">
-      ${commits.slice(0, 5).map(c => `
-        <div class="rv-commit-row">
-          <span class="rv-commit-sha">${esc(c.sha)}</span>
-          <span>${esc(c.subject)}</span>
-        </div>
-      `).join('')}
-    </div>
-  ` : '';
-
-  const symbolsOverviewHtml = allSymbols.length > 0 ? `
-    <section class="rv-section-block">
-      <div class="rv-section-head">
-        <h2 class="rv-section-title">What Changed (${allSymbols.length} symbols)</h2>
-      </div>
-      <div class="rv-symbol-overview-list">
-        ${allSymbols.slice(0, 18).map(s => {
-          const sign = s.action === 'added' ? '+' : s.action === 'deleted' ? '−' : '~';
-          const shortFile = s.path.split('/').pop() || s.path;
-          return `
-            <button type="button" class="rv-symbol-overview-item" data-jump-file="${esc(s.path)}" data-jump-line="${s.line || 1}" title="${esc(s.path)}:${s.line || 1}">
-              <span class="rv-symbol-overview-left">
-                <span class="rv-sym-action" style="color:${s.action === 'added' ? 'var(--gi)' : s.action === 'deleted' ? 'var(--gd)' : 'var(--accent-fg)'}">${sign}</span>
-                <span class="rv-symbol-overview-name">${esc(s.name)}</span>
-              </span>
-              <span class="rv-symbol-overview-file">${esc(shortFile)}</span>
-            </button>
-          `;
-        }).join('')}
-      </div>
-    </section>
-  ` : '';
-
-  const chapterCardsHtml = chapters.map((ch, idx) => {
-    const rev = ch.files.filter(f => reviewedFiles.has(f.path)).length;
-    return `
-      <button type="button" class="rv-chapter-card" data-view="chapter:${esc(ch.id)}">
-        <div class="rv-chapter-card-top">
-          <span class="rv-chapter-card-title">${idx + 1}. ${esc(ch.title)}</span>
-          <span class="rv-chapter-card-stat">${rev}/${ch.files.length} reviewed</span>
-        </div>
-        <div class="rv-chapter-card-brief">${esc(ch.brief)}</div>
-      </button>
-    `;
-  }).join('');
-
-  const auditCardsHtml = (stages || []).map((st, idx) => {
+  const auditPillsHtml = (stages || []).map((st, idx) => {
     const def = st.def || st.Def || st;
     const stStatus = (st.status || st.Status || 'pending').toLowerCase();
     const stTitle = def.title || def.Title || `Stage ${idx + 1}`;
-    const stQ = def.question || def.Question || '';
     return `
-      <button type="button" class="rv-audit-stage-card" data-stage-idx="${idx}">
-        <div class="rv-audit-stage-top">
-          <span class="rv-audit-stage-name">${esc(stTitle)}</span>
-          <span class="review-status-tag ${esc(stStatus)}">${esc(stStatus)}</span>
-        </div>
-        <div class="rv-audit-stage-q">${esc(stQ)}</div>
+      <button type="button" class="rv-audit-pill status-${esc(stStatus)}" data-stage-idx="${idx}" title="Open ${esc(stTitle)} in AI Audit">
+        <span class="rv-audit-pill-dot"></span>
+        <span>${esc(stTitle)}</span>
       </button>
     `;
   }).join('');
 
+  const fileListHtml = files.map(f => {
+    const isRev = reviewedFiles.has(f.path);
+    const fFindings = countFileFindings(f.path);
+    const fComments = countFileComments(f.path);
+    return `
+      <button type="button" class="rv-simple-file-row${isRev ? ' is-reviewed' : ''}" data-open-rv-file="${esc(f.path)}">
+        <span class="rv-simple-file-left">
+          <span class="rv-file-status st-${esc((f.status || 'M')[0])}">${esc((f.status || 'M').toUpperCase())}</span>
+          <span class="rv-simple-file-path">${esc(f.path)}</span>
+        </span>
+        <span class="rv-simple-file-right">
+          ${fFindings > 0 ? `<span class="rv-pill warn">${fFindings} finding${fFindings === 1 ? '' : 's'}</span>` : ''}
+          ${fComments > 0 ? `<span class="rv-pill">${fComments} comment${fComments === 1 ? '' : 's'}</span>` : ''}
+          <span class="rv-file-stat"><span class="add">+${f.additions || 0}</span> <span class="del">-${f.deletions || 0}</span></span>
+          <span class="rv-simple-file-check">${isRev ? '✓' : '→'}</span>
+        </span>
+      </button>
+    `;
+  }).join('');
+
+  const metaBits = [
+    `${files.length} file${files.length === 1 ? '' : 's'}`,
+    `+${walkthroughData.totalAdditions || 0} / -${walkthroughData.totalDeletions || 0}`,
+    `${doneCount}/${files.length} reviewed`
+  ];
+  if (totalComments > 0) metaBits.push(`${totalComments} comment${totalComments === 1 ? '' : 's'}`);
+  if (activeFindings.length > 0) metaBits.push(`${activeFindings.length} open finding${activeFindings.length === 1 ? '' : 's'}`);
+
   inner.innerHTML = `
-    <section class="rv-overview-hero">
+    <section class="rv-overview-hero rv-overview-simple">
       <div class="rv-overview-eyebrow">${esc(eyebrow)}</div>
       <h1 class="rv-overview-title">${esc(title)}</h1>
-      ${commitsHtml}
+      <div class="rv-simple-meta">${esc(metaBits.join(' · '))}</div>
       <div class="rv-overview-actions">
-        ${firstChapter ? `<button type="button" class="rv-btn-primary" id="rv-start-walkthrough">Start Guided Walkthrough →</button>` : ''}
-        <button type="button" class="rv-btn-secondary ${stale ? 'stale-alive' : ''}" id="rv-overview-run-audit">${auditBtnLabel}</button>
-        <button type="button" class="rv-btn-secondary" id="rv-overview-open-code">Switch to Code Navigator</button>
+        <button type="button" class="rv-btn-primary ${stale ? 'stale-alive' : ''}" id="rv-overview-run-audit">${auditBtnLabel}</button>
+        ${firstChapter ? `<button type="button" class="rv-btn-secondary" id="rv-start-walkthrough">Start Reviewing Files →</button>` : ''}
+        <button type="button" class="rv-btn-secondary" id="rv-open-audit-drawer">AI Audit Details</button>
       </div>
+      ${auditPillsHtml ? `<div class="rv-audit-pills-row">${auditPillsHtml}</div>` : ''}
     </section>
 
     ${staleOverviewHtml}
 
-    <section class="rv-signal-grid">
-      <div class="rv-signal-card">
-        <span class="rv-signal-label">Diff Scope</span>
-        <span class="rv-signal-value">${files.length} files</span>
-        <span class="rv-signal-sub">+${walkthroughData.totalAdditions || 0} / -${walkthroughData.totalDeletions || 0} lines</span>
-      </div>
-      <div class="rv-signal-card">
-        <span class="rv-signal-label">Symbols Touched</span>
-        <span class="rv-signal-value">${allSymbols.length}</span>
-        <span class="rv-signal-sub">+${addedSyms} added · ~${modSyms} modified · -${delSyms} removed</span>
-      </div>
-      <div class="rv-signal-card">
-        <span class="rv-signal-label">Inline Comments</span>
-        <span class="rv-signal-value">${totalComments}</span>
-        <span class="rv-signal-sub">${prDraftComments.length} draft · ${prReviewComments.length} posted</span>
-      </div>
-      <div class="rv-signal-card">
-        <span class="rv-signal-label">Progress</span>
-        <span class="rv-signal-value ${doneCount === files.length && files.length > 0 ? 'good' : ''}">${doneCount} / ${files.length}</span>
-        <span class="rv-signal-sub">Files marked reviewed</span>
-      </div>
-    </section>
-
-    ${symbolsOverviewHtml}
-
-    ${chapters.length > 0 ? `
-      <section class="rv-section-block">
-        <div class="rv-section-head">
-          <h2 class="rv-section-title">Walkthrough Chapters</h2>
-        </div>
-        <div class="rv-chapter-grid">${chapterCardsHtml}</div>
-      </section>
-    ` : ''}
+    ${findingsTriageHtml}
 
     <section class="rv-section-block">
       <div class="rv-section-head">
-        <h2 class="rv-section-title">AI Audit</h2>
-        <button type="button" class="rv-btn-secondary" id="rv-open-audit-drawer">Open Inspector</button>
+        <h2 class="rv-section-title">Changed Files (${files.length})</h2>
       </div>
-      <div class="rv-audit-grid">${auditCardsHtml}</div>
+      <div class="rv-simple-file-list">${fileListHtml}</div>
     </section>
   `;
 
@@ -777,8 +1147,86 @@ function renderOverview(inner, files) {
     };
   }
 
-  const codeBtn = inner.querySelector('#rv-overview-open-code');
-  if (codeBtn) codeBtn.onclick = () => hooks.jumpToCode(null, null, 'Overview');
+  // Wire Findings Triage Queue controls
+  inner.querySelectorAll('[data-finding-filter]').forEach(btn => {
+    btn.onclick = () => {
+      findingFilter = btn.dataset.findingFilter || 'all';
+      renderCanvas();
+    };
+  });
+  const toggleDismissedBtn = inner.querySelector('#rv-toggle-dismissed');
+  if (toggleDismissedBtn) {
+    toggleDismissedBtn.onclick = () => {
+      showDismissedFindings = !showDismissedFindings;
+      renderCanvas();
+    };
+  }
+  const findingById = (id) => allFindings.find(f => f.id === id);
+  inner.querySelectorAll('.rv-finding-loc').forEach(btn => {
+    btn.onclick = () => jumpToReviewFileLine(btn.dataset.jumpFile, parseInt(btn.dataset.jumpLine || '1', 10));
+  });
+  inner.querySelectorAll('.rv-finding-fix-now').forEach(btn => {
+    btn.onclick = () => {
+      const f = findingById(btn.dataset.findingId);
+      if (f) hooks.fixWithAI({ path: f.path, line: f.line || 1, instruction: buildFixInstructionForFinding(f), applyNow: true });
+    };
+  });
+  inner.querySelectorAll('.rv-finding-fix-batch').forEach(btn => {
+    btn.onclick = () => {
+      const f = findingById(btn.dataset.findingId);
+      if (f) hooks.fixWithAI({ path: f.path, line: f.line || 1, instruction: buildFixInstructionForFinding(f), applyNow: false });
+    };
+  });
+  inner.querySelectorAll('.rv-finding-add-pr-comment').forEach(btn => {
+    btn.onclick = async () => {
+      const f = findingById(btn.dataset.findingId);
+      if (!f) return;
+      btn.disabled = true;
+      try {
+        const body = `**[${(f.severity || 'warning').toUpperCase()}] ${f.title}**\n\n${f.body || ''}${f.suggestedFix ? `\n\nSuggested fix: ${f.suggestedFix}` : ''}`;
+        const created = await apiPostJson('/api/pr/comments', {
+          path: f.path,
+          line: f.line || 1,
+          side: 'RIGHT',
+          body
+        });
+        if (created) prDraftComments.push(created);
+        showToast('PR Comment', `Added draft comment at ${f.path}:${f.line || 1}`, 2000);
+        refreshPRMeta();
+        renderCanvas();
+      } catch (err) {
+        showToast('!', err.message || 'Failed to add PR comment');
+        btn.disabled = false;
+      }
+    };
+  });
+  inner.querySelectorAll('.rv-finding-dismiss').forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.dataset.findingId;
+      const next = btn.dataset.dismissNext === 'true';
+      if (id) hooks.dismissFinding(id, next);
+    };
+  });
+
+  inner.querySelectorAll('.rv-audit-pill').forEach(btn => {
+    btn.onclick = () => {
+      const idx = parseInt(btn.dataset.stageIdx || '0', 10);
+      hooks.openAuditStage(idx);
+    };
+  });
+
+  inner.querySelectorAll('[data-open-rv-file]').forEach(btn => {
+    btn.onclick = () => {
+      const p = btn.dataset.openRvFile;
+      if (!p) return;
+      activeView = `file:${p}`;
+      focusedFileIdx = 0;
+      renderRail();
+      renderCanvas();
+      const canvas = $('#rv-canvas');
+      if (canvas) canvas.scrollTop = 0;
+    };
+  });
 
   const openDrawerBtn = inner.querySelector('#rv-open-audit-drawer');
   if (openDrawerBtn) openDrawerBtn.onclick = () => hooks.openAuditStage(0);
@@ -876,11 +1324,27 @@ function renderFilesView(inner, allFiles) {
     </div>
   `;
 
-  visibleFiles.forEach((file, idx) => {
-    html += renderFileCardHtml(file, idx);
-  });
+  if (visibleFiles.length === 0) {
+    const nextNonEmpty = chapters.find(c => c.files.length > 0 && `chapter:${c.id}` !== activeView);
+    html += `
+      <div class="review-empty-state rv-section-empty">
+        <h3>Nothing to review in ${esc(headerTitle)}</h3>
+        <p>No files changed, no AI findings, and no review comments in this section.</p>
+        <div class="rv-empty-actions">
+          ${nextNonEmpty ? `<button type="button" class="rv-btn-primary" data-nav-view="chapter:${esc(nextNonEmpty.id)}">Go to ${esc(nextNonEmpty.title)} →</button>` : ''}
+          <button type="button" class="rv-btn-secondary" data-nav-view="overview">Back to Overview</button>
+        </div>
+      </div>
+    `;
+  } else {
+    html += renderCommentsFeedHtml(visibleFiles, { showHeader: true });
+    visibleFiles.forEach((file, idx) => {
+      html += renderFileCardHtml(file, idx);
+    });
+  }
 
   inner.innerHTML = html;
+  wireCommentsFeedEvents(inner);
 
   inner.querySelectorAll('[data-nav-view]').forEach(btn => {
     btn.onclick = () => {
@@ -973,20 +1437,33 @@ function bindFileCardEvents(inner, headerTitle) {
       });
     });
 
-    // Delete draft inline comment
+    // Toggle raw code diff visibility on this file card
+    card.querySelector('.rv-toggle-diff-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (expandedDiffs.has(path)) expandedDiffs.delete(path);
+      else expandedDiffs.add(path);
+      renderCanvas();
+    });
+
+    // Quick add comment button in file header
+    card.querySelector('.rv-file-add-comment-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const firstLine = parseInt(e.currentTarget.dataset.firstLine || '1', 10) || 1;
+      expandedDiffs.add(path);
+      activeComposer = { path, line: firstLine, side: 'RIGHT' };
+      activeReplyTo = null;
+      renderCanvas();
+      const ta = document.querySelector('.rv-inline-composer-input');
+      if (ta) {
+        ta.focus();
+        ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+
+    // Delete draft / local inline comment
     card.querySelectorAll('.rv-del-draft-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const id = btn.dataset.draftId;
-        if (!id) return;
-        try {
-          await fetch(`/api/pr/comments/${encodeURIComponent(id)}`, { method: 'DELETE' });
-          prDraftComments = prDraftComments.filter(c => String(c.id) !== String(id));
-          renderRail();
-          renderCanvas();
-          refreshPRMeta();
-        } catch (err) {
-          showToast('!', err.message || 'Failed to delete draft');
-        }
+        await deleteCommentById(btn.dataset.draftId);
       });
     });
 
@@ -998,6 +1475,44 @@ function bindFileCardEvents(inner, headerTitle) {
         renderCanvas();
         const ta = document.querySelector('.rv-inline-reply-input');
         if (ta) ta.focus();
+      });
+    });
+
+    // Fix with AI / Add to Fix Batch from inline PR comments or drafts
+    card.querySelectorAll('.rv-comment-fix-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const ln = parseInt(btn.dataset.line || '1', 10);
+        const body = btn.dataset.body || '';
+        const applyNow = btn.dataset.applyNow === 'true';
+        hooks.fixWithAI({
+          path,
+          line: ln,
+          instruction: buildFixInstructionForComment(path, ln, body),
+          applyNow
+        });
+      });
+    });
+
+    // Fix with AI / Add to Fix Batch / Dismiss from inline AI Findings
+    card.querySelectorAll('.rv-inline-finding-fix').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.findingId;
+        const applyNow = btn.dataset.applyNow === 'true';
+        const f = getAllFindings().find(x => x.id === id);
+        if (f) {
+          hooks.fixWithAI({
+            path: f.path,
+            line: f.line || 1,
+            instruction: buildFixInstructionForFinding(f),
+            applyNow
+          });
+        }
+      });
+    });
+    card.querySelectorAll('.rv-inline-finding-dismiss').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.findingId;
+        if (id) hooks.dismissFinding(id, true);
       });
     });
   });
@@ -1014,17 +1529,15 @@ function bindFileCardEvents(inner, headerTitle) {
       if (!body) return;
       if (submitBtn) submitBtn.disabled = true;
       try {
-        const created = await apiPostJson('/api/pr/comments', {
+        await addReviewComment({
           path: activeComposer.path,
           line: activeComposer.line,
           side: activeComposer.side,
           body
         });
-        prDraftComments.push(created);
         activeComposer = null;
         renderRail();
         renderCanvas();
-        refreshPRMeta();
       } catch (err) {
         showToast('!', err.message || 'Failed to add comment');
         if (submitBtn) submitBtn.disabled = false;
@@ -1097,6 +1610,10 @@ function renderFileCardHtml(file, idx) {
   const status = (file.status || 'M').toUpperCase();
   const isPR = !!(S.meta?.pr || walkthroughData?.prMode);
   const commentCount = countFileComments(file.path);
+  const findingCount = countFileFindings(file.path);
+  const diffExpanded = expandedDiffs.has(file.path) ||
+    (activeComposer && activeComposer.path === file.path);
+  const firstChangedLine = file.hunks?.[0]?.newStart || 1;
 
   const riskPills = risk.tags.slice(0, 2).map(t =>
     `<span class="rv-pill ${t.level === 'high' ? 'danger' : 'warn'}">${esc(t.label)}</span>`
@@ -1133,16 +1650,19 @@ function renderFileCardHtml(file, idx) {
             <span class="del">-${file.deletions || 0}</span>
           </span>
           ${commentCount > 0 ? `<span class="rv-pill">${commentCount} comment${commentCount === 1 ? '' : 's'}</span>` : ''}
+          ${findingCount > 0 ? `<span class="rv-pill warn">${findingCount} finding${findingCount === 1 ? '' : 's'}</span>` : ''}
         </div>
         <div class="rv-file-head-right">
           ${riskPills}
+          <button type="button" class="rv-file-action rv-file-add-comment-btn" data-first-line="${firstChangedLine}" title="Add a review comment on this file">+ Comment</button>
+          <button type="button" class="rv-file-action rv-toggle-diff-btn" title="Show or hide code diff">${diffExpanded ? 'Hide Code' : 'Show Code'}</button>
           <button type="button" class="rv-file-action rv-open-code-btn" title="Open in Code Navigator (o)">Code ↗</button>
           <button type="button" class="rv-file-action rv-reviewed-btn${isRev ? ' checked' : ''}" title="Mark reviewed (r)">${isRev ? '✓ Reviewed' : '○ Review'}</button>
         </div>
       </header>
       <div class="rv-file-body">
         ${symbolStripHtml}
-        <div class="rv-diff-wrap">${diffHtml}</div>
+        ${diffExpanded ? `<div class="rv-diff-wrap">${diffHtml}</div>` : ''}
       </div>
     </article>
   `;
@@ -1164,14 +1684,32 @@ function renderInlineCommentsRowsHtml(path, line, side, colSpan) {
   let out = '';
 
   const { existing, drafts } = getLineComments(path, line, side);
-  if (existing.length > 0 || drafts.length > 0) {
+  const lineFindings = side === 'RIGHT' ? getLineFindings(path, line) : [];
+  if (existing.length > 0 || drafts.length > 0 || lineFindings.length > 0) {
     const itemsHtml = [
+      ...lineFindings.map(f => `
+        <div class="rv-inline-comment rv-inline-finding sev-${esc(f.severity || 'warning')}">
+          <div class="rv-inline-comment-head">
+            <span class="rv-sev-badge sev-${esc(f.severity || 'warning')}">${esc(f.severity || 'warning')}</span>
+            <span class="rv-inline-comment-author">${esc(f.title)}</span>
+            <span class="rv-inline-comment-actions">
+              <button type="button" class="rv-inline-action-link rv-inline-fix-link rv-inline-finding-fix" data-finding-id="${esc(f.id)}" data-apply-now="true" title="Apply fix now with AI thread">Fix with AI</button>
+              <button type="button" class="rv-inline-action-link rv-inline-finding-fix" data-finding-id="${esc(f.id)}" data-apply-now="false" title="Add to Fix Batch in Threads">+ Batch</button>
+              <button type="button" class="rv-inline-action-link rv-inline-finding-dismiss" data-finding-id="${esc(f.id)}">Dismiss</button>
+            </span>
+          </div>
+          ${f.body && f.body !== f.title ? `<div class="rv-inline-comment-body">${esc(f.body)}</div>` : ''}
+          ${f.suggestedFix ? `<div class="rv-finding-fix"><strong>Suggested fix:</strong> ${esc(f.suggestedFix)}</div>` : ''}
+        </div>
+      `),
       ...existing.map(c => `
         <div class="rv-inline-comment">
           <div class="rv-inline-comment-head">
             <span class="rv-inline-comment-author">${esc(c.author || 'Reviewer')}</span>
             <span>L${line}</span>
             <span class="rv-inline-comment-actions">
+              <button type="button" class="rv-inline-action-link rv-inline-fix-link rv-comment-fix-btn" data-line="${line}" data-body="${esc(c.body || '')}" data-apply-now="true" title="Fix this comment now in an AI thread">Fix with AI</button>
+              <button type="button" class="rv-inline-action-link rv-comment-fix-btn" data-line="${line}" data-body="${esc(c.body || '')}" data-apply-now="false" title="Queue into Batch Fixes in Threads">+ Batch</button>
               <button type="button" class="rv-inline-action-link rv-reply-btn" data-comment-id="${esc(String(c.id))}">Reply</button>
             </span>
           </div>
@@ -1193,6 +1731,8 @@ function renderInlineCommentsRowsHtml(path, line, side, colSpan) {
             <span class="rv-inline-draft-badge">Draft</span>
             <span>L${line}${side === 'LEFT' ? ' (base)' : ''}</span>
             <span class="rv-inline-comment-actions">
+              <button type="button" class="rv-inline-action-link rv-inline-fix-link rv-comment-fix-btn" data-line="${line}" data-body="${esc(d.body || '')}" data-apply-now="true" title="Fix this draft comment now in an AI thread">Fix with AI</button>
+              <button type="button" class="rv-inline-action-link rv-comment-fix-btn" data-line="${line}" data-body="${esc(d.body || '')}" data-apply-now="false" title="Queue into Batch Fixes in Threads">+ Batch</button>
               <button type="button" class="rv-inline-action-link danger rv-del-draft-btn" data-draft-id="${esc(String(d.id))}">Delete</button>
             </span>
           </div>
@@ -1242,7 +1782,7 @@ function renderUnifiedDiffHtml(path, hunks, isPR) {
       const jumpLn = r.newLine > 0 ? r.newLine : r.oldLine;
       const side = type === 'del' ? 'LEFT' : 'RIGHT';
       const commentLn = type === 'del' ? r.oldLine : r.newLine;
-      const commentBtn = isPR && commentLn > 0
+      const commentBtn = commentLn > 0
         ? `<button type="button" class="rv-line-comment-btn" data-side="${side}" data-line="${commentLn}" title="Add inline comment on line ${commentLn}">+</button>`
         : '';
       const codeHtml = r.html ? r.html : esc(r.text || '');
@@ -1273,7 +1813,7 @@ function renderSplitDiffHtml(path, hunks, isPR) {
       const rCls = right ? (right.type === 'add' ? 'rv-split-cell-add' : '') : 'rv-split-cell-empty';
       const lCode = left ? (left.html ? left.html : esc(left.text || '')) : '';
       const rCode = right ? (right.html ? right.html : esc(right.text || '')) : '';
-      const rCommentBtn = isPR && right && right.newLine > 0
+      const rCommentBtn = right && right.newLine > 0
         ? `<button type="button" class="rv-line-comment-btn" data-side="RIGHT" data-line="${right.newLine}" title="Add inline comment on line ${right.newLine}">+</button>`
         : '';
       let inlineRows = '';

@@ -7,6 +7,7 @@ import { thrMd } from './thread.js';
 import { onStream, setStreamTopic, watchThread } from './stream.js';
 import { initReviewWalkthrough, loadReviewWalkthrough, setWalkthroughHooks, refreshOverviewAuditCards } from './reviewwalkthrough.js';
 import { initCodeUnderstanding, loadCodeUnderstanding, disconnectUnderstandingStream, setUnderstandingHooks } from './understanding.js';
+import { queueAgentFix } from './agent.js';
 
 let currentMode = 'code'; // 'code' | 'review' | 'understanding'
 let auditDrawerOpen = false;
@@ -285,9 +286,25 @@ export function initReviewFlow() {
       return {
         stages,
         run: currentRun,
+        findings: currentRun?.findings || currentRun?.Findings || [],
         stale: isRunStale(currentRun),
         staleReason: getStaleReason(currentRun)
       };
+    },
+    dismissFinding: async (id, dismissed) => {
+      try {
+        const res = await apiPostJson('/api/review-workflow/finding/dismiss', { id, dismissed: !!dismissed });
+        if (res.run) {
+          currentRun = res.run;
+          renderPipeline();
+          refreshOverviewAuditCards();
+        }
+      } catch (err) {
+        showToast('!', err.message || 'Failed to update finding');
+      }
+    },
+    fixWithAI: ({ path, line, instruction, applyNow }) => {
+      queueAgentFix({ path, l1: line || 1, l2: line || 1, instruction, applyNow: !!applyNow });
     },
     openAuditStage: (idx) => setAuditDrawer(true, idx),
     runAudit: () => runWorkflow(0),
@@ -466,13 +483,16 @@ function wireStreams() {
       if (runStages && runStages[data.stageIndex]) {
         runStages[data.stageIndex] = data.stage;
       }
+      if (Array.isArray(data.findings)) {
+        currentRun.findings = data.findings;
+      }
       currentRun.activeStage = data.stageIndex;
     }
     renderPipeline();
     renderActiveStage();
     updateBackgroundStatusDot();
   };
-  for (const name of ['run_started', 'stage_started', 'stage_updated', 'stage_completed', 'stage_failed', 'run_completed', 'run_stopped']) {
+  for (const name of ['run_started', 'stage_started', 'stage_updated', 'stage_completed', 'stage_failed', 'findings_updated', 'run_completed', 'run_stopped']) {
     onStream('review:' + name, handleUpdate);
   }
 

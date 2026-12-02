@@ -47,6 +47,20 @@ type ReviewStageState struct {
 	Finished int64          `json:"finished,omitempty"`
 }
 
+// ReviewFinding is a structured, actionable finding anchored to a file and line.
+type ReviewFinding struct {
+	ID           string `json:"id"`
+	StageID      string `json:"stageId"`
+	StageTitle   string `json:"stageTitle"`
+	Severity     string `json:"severity"` // "blocker" | "warning" | "question" | "nit"
+	Path         string `json:"path"`
+	Line         int    `json:"line"`
+	Title        string `json:"title"`
+	Body         string `json:"body"`
+	SuggestedFix string `json:"suggestedFix,omitempty"`
+	Dismissed    bool   `json:"dismissed,omitempty"`
+}
+
 // ReviewWorkflowRun represents an active or past execution of a workflow.
 type ReviewWorkflowRun struct {
 	ID          string              `json:"id"`
@@ -54,6 +68,7 @@ type ReviewWorkflowRun struct {
 	Status      string              `json:"status"` // "idle", "running", "completed", "stopped", "failed"
 	ActiveStage int                 `json:"activeStage"`
 	Stages      []*ReviewStageState `json:"stages"`
+	Findings    []ReviewFinding     `json:"findings,omitempty"`
 	Created     int64               `json:"created"`
 	Updated     int64               `json:"updated"`
 	HeadSHA     string              `json:"headSha,omitempty"`
@@ -268,6 +283,10 @@ func copyRun(run *ReviewWorkflowRun) *ReviewWorkflowRun {
 		stCopy := *st
 		c.Stages[i] = &stCopy
 	}
+	if len(run.Findings) > 0 {
+		c.Findings = make([]ReviewFinding, len(run.Findings))
+		copy(c.Findings, run.Findings)
+	}
 	return &c
 }
 
@@ -393,12 +412,27 @@ func (m *ReviewWorkflowManager) Run(workflowID string, startStageIndex int) (*Re
 		}
 	}
 
+	// Preserve findings from earlier stages when resuming from a mid-point
+	var preservedFindings []ReviewFinding
+	if m.run != nil && m.run.WorkflowID == targetDef.ID && startStageIndex > 0 {
+		keepStageIDs := make(map[string]bool)
+		for i := 0; i < startStageIndex && i < len(stages); i++ {
+			keepStageIDs[stages[i].Def.ID] = true
+		}
+		for _, f := range m.run.Findings {
+			if keepStageIDs[f.StageID] {
+				preservedFindings = append(preservedFindings, f)
+			}
+		}
+	}
+
 	run := &ReviewWorkflowRun{
 		ID:          fmt.Sprintf("wf-%d", time.Now().UnixMilli()),
 		WorkflowID:  targetDef.ID,
 		Status:      "running",
 		ActiveStage: startStageIndex,
 		Stages:      stages,
+		Findings:    preservedFindings,
 		Created:     time.Now().UnixMilli(),
 		Updated:     time.Now().UnixMilli(),
 		HeadSHA:     headSHA,
@@ -504,6 +538,7 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 				}
 			}
 		}
+		fullPrompt += structuredFindingsPromptSuffix
 
 		// Determine scope: if PR review session, scope is "pr", else ""
 		scope := ""
@@ -585,14 +620,27 @@ func (m *ReviewWorkflowManager) orchestrate(ctx context.Context, run *ReviewWork
 			return
 		}
 
+		// Extract structured findings from this stage's final reply
+		var stageFindings []ReviewFinding
+		if m.server != nil && m.server.threads != nil {
+			if doneT := m.server.threads.Get(t.ID); doneT != nil && len(doneT.Turns) > 0 {
+				reply := doneT.Turns[len(doneT.Turns)-1].Reply
+				stageFindings = extractFindingsFromReply(stageDef.ID, stageDef.Title, reply)
+			}
+		}
+
 		m.mu.Lock()
 		stage.Status = "completed"
 		stage.Finished = time.Now().UnixMilli()
 		run.Updated = stage.Finished
+		if len(stageFindings) > 0 {
+			run.Findings = mergeStageFindings(run.Findings, stageDef.ID, stageFindings)
+		}
 		m.broadcastLocked("stage_completed", map[string]any{
 			"runId":      run.ID,
 			"stageIndex": idx,
 			"stage":      stage,
+			"findings":   run.Findings,
 		})
 		m.mu.Unlock()
 
@@ -734,6 +782,193 @@ func (s *Server) handleReviewWorkflowStop(w http.ResponseWriter, r *http.Request
 	run, err := s.reviewFlow.Stop()
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "run": run})
+}
+
+func (m *ReviewWorkflowManager) SetFindingDismissed(id string, dismissed bool) (*ReviewWorkflowRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.run == nil {
+		return nil, errors.New("no active review run")
+	}
+	found := false
+	for i := range m.run.Findings {
+		if m.run.Findings[i].ID == id {
+			m.run.Findings[i].Dismissed = dismissed
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, errors.New("finding not found")
+	}
+	m.run.Updated = time.Now().UnixMilli()
+	m.broadcastLocked("findings_updated", m.run)
+	return copyRun(m.run), nil
+}
+
+const structuredFindingsPromptSuffix = "\n\nCRITICAL READ-ONLY RULE: You are conducting a read-only code review. NEVER modify, write, or delete any files, and NEVER run `git checkout`, `git restore`, `git reset`, `git stash`, `git clean`, or any mutating git command on the working tree.\n\nAt the end of your analysis, if you identified concrete issues, risks, or questions anchored to specific files, append a fenced JSON block labeled `px0-findings` containing an array of objects with fields: `severity` (`blocker`, `warning`, `question`, or `nit`), `path` (repo-relative file path), `line` (integer line number), `title` (concise summary), `body` (why it matters), and `suggestedFix` (concrete instruction to fix it). Only include high-signal, verified items."
+
+var (
+	reFindingsFence = regexp.MustCompile("(?s)```(?:px0-findings|json)\\s*(\\[.*?\\])\\s*```")
+	reLineCitation  = regexp.MustCompile("`([A-Za-z0-9_./-]+\\.[A-Za-z0-9]+):(\\d+)(?:-\\d+)?`")
+)
+
+func normalizeFindingSeverity(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "blocker", "critical", "high", "error", "bug":
+		return "blocker"
+	case "warning", "warn", "major", "medium":
+		return "warning"
+	case "question", "ask", "clarify":
+		return "question"
+	case "nit", "minor", "info", "suggestion", "low":
+		return "nit"
+	default:
+		return "warning"
+	}
+}
+
+func inferSeverityFromText(text string) string {
+	lower := strings.ToLower(text)
+	switch {
+	case strings.Contains(lower, "blocker") || strings.Contains(lower, "critical") ||
+		strings.Contains(lower, "race condition") || strings.Contains(lower, "deadlock") ||
+		strings.Contains(lower, "security") || strings.Contains(lower, "panic") ||
+		strings.Contains(lower, "data loss"):
+		return "blocker"
+	case strings.Contains(lower, "?") && (strings.Contains(lower, "why ") || strings.Contains(lower, "should ") || strings.Contains(lower, "question")):
+		return "question"
+	case strings.Contains(lower, "nit") || strings.Contains(lower, "minor"):
+		return "nit"
+	default:
+		return "warning"
+	}
+}
+
+func extractFindingsFromReply(stageID, stageTitle, reply string) []ReviewFinding {
+	reply = strings.TrimSpace(reply)
+	if reply == "" {
+		return nil
+	}
+
+	// 1. Prefer structured ```px0-findings [...] ``` JSON block
+	if matches := reFindingsFence.FindAllStringSubmatch(reply, -1); len(matches) > 0 {
+		for i := len(matches) - 1; i >= 0; i-- {
+			var raw []struct {
+				Severity     string `json:"severity"`
+				Path         string `json:"path"`
+				Line         int    `json:"line"`
+				Title        string `json:"title"`
+				Body         string `json:"body"`
+				SuggestedFix string `json:"suggestedFix"`
+			}
+			if err := json.Unmarshal([]byte(matches[i][1]), &raw); err == nil {
+				var out []ReviewFinding
+				for idx, item := range raw {
+					p := strings.TrimSpace(item.Path)
+					title := strings.TrimSpace(item.Title)
+					body := strings.TrimSpace(item.Body)
+					if p == "" || (title == "" && body == "") {
+						continue
+					}
+					if title == "" {
+						title = truncateInsightText(body, 72)
+					}
+					ln := item.Line
+					if ln < 1 {
+						ln = 1
+					}
+					out = append(out, ReviewFinding{
+						ID:           fmt.Sprintf("f-%s-%d", stageID, idx+1),
+						StageID:      stageID,
+						StageTitle:   stageTitle,
+						Severity:     normalizeFindingSeverity(item.Severity),
+						Path:         filepath.ToSlash(strings.TrimPrefix(p, "./")),
+						Line:         ln,
+						Title:        title,
+						Body:         body,
+						SuggestedFix: strings.TrimSpace(item.SuggestedFix),
+					})
+				}
+				return out
+			}
+		}
+	}
+
+	// 2. Fallback: parse markdown bullets citing `path/to/file.ext:line`
+	var out []ReviewFinding
+	seen := make(map[string]bool)
+	for _, rawLine := range strings.Split(reply, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(line, "- ") && !strings.HasPrefix(line, "* ") {
+			continue
+		}
+		m := reLineCitation.FindStringSubmatch(line)
+		if len(m) != 3 {
+			continue
+		}
+		p := filepath.ToSlash(strings.TrimPrefix(m[1], "./"))
+		ln := 1
+		_, _ = fmt.Sscanf(m[2], "%d", &ln)
+		if ln < 1 {
+			ln = 1
+		}
+		key := fmt.Sprintf("%s:%d", p, ln)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		body := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "- "), "* "))
+		out = append(out, ReviewFinding{
+			ID:         fmt.Sprintf("f-%s-%d", stageID, len(out)+1),
+			StageID:    stageID,
+			StageTitle: stageTitle,
+			Severity:   inferSeverityFromText(body),
+			Path:       p,
+			Line:       ln,
+			Title:      truncateInsightText(body, 72),
+			Body:       body,
+		})
+		if len(out) >= 12 {
+			break
+		}
+	}
+	return out
+}
+
+func mergeStageFindings(existing []ReviewFinding, stageID string, fresh []ReviewFinding) []ReviewFinding {
+	out := make([]ReviewFinding, 0, len(existing)+len(fresh))
+	for _, f := range existing {
+		if f.StageID != stageID {
+			out = append(out, f)
+		}
+	}
+	out = append(out, fresh...)
+	return out
+}
+
+func (s *Server) handleReviewFindingDismiss(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) {
+		return
+	}
+	if s.reviewFlow == nil {
+		fail(w, http.StatusServiceUnavailable, "review workflow not available")
+		return
+	}
+	var body struct {
+		ID        string `json:"id"`
+		Dismissed bool   `json:"dismissed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
+		fail(w, http.StatusBadRequest, "invalid finding id")
+		return
+	}
+	run, err := s.reviewFlow.SetFindingDismissed(body.ID, body.Dismissed)
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "run": run})
