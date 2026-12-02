@@ -135,8 +135,8 @@
   <main id="main">
     <!-- Top Control Bar (Level 1 Menu): Mode toggle + View actions -->
     <header id="main-top-bar" class="main-top-bar">
-      <!-- Workplace mode switch: Code Mode vs Review Mode -->
-      <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode">
+      <!-- Workplace mode switch: Code Mode vs Review Mode (shown only when PR, local changes, or unpushed commits exist) -->
+      <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode" hidden>
         <button id="btn-mode-code" class="active" title="Code Mode ({Mod+Shift+C})">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span>Code</span>

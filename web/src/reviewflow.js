@@ -161,6 +161,25 @@ export function setMode(mode) {
   }
 }
 
+export function hasReviewMode() {
+  return !!(S.meta?.git && ((S.meta.gitChanges > 0) || (S.unpushedCount > 0) || S.meta?.pr));
+}
+
+export function updateReviewModeVisibility() {
+  const available = hasReviewMode();
+  const modeSwitch = $('#mode-switch');
+  if (modeSwitch) modeSwitch.hidden = !available;
+  if (!available) {
+    lastJumpContext = null;
+    const returnPill = $('#review-return-pill');
+    if (returnPill) returnPill.hidden = true;
+    if (currentMode === 'review') {
+      setMode('code');
+    }
+  }
+  return available;
+}
+
 export function refreshReviewWorkspace() {
   if (currentMode === 'review') {
     loadReviewWalkthrough(false);
@@ -277,8 +296,13 @@ function wireModeControls() {
     if (isEditable(document.activeElement) || isEditable(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.shiftKey && (e.key === 'V' || e.key === 'v')) {
-      e.preventDefault();
-      setMode(currentMode === 'review' ? 'code' : 'review');
+      if (currentMode === 'review') {
+        e.preventDefault();
+        setMode('code');
+      } else if (hasReviewMode()) {
+        e.preventDefault();
+        setMode('review');
+      }
     } else if (mod && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
       e.preventDefault();
       setMode('code');

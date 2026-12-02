@@ -7,6 +7,7 @@ import { updateStatus, updateMetricsDisplay } from './status.js';
 import { updateGitPanel } from './gitpanel.js';
 import { refreshUnpushed } from './unpushed.js';
 import { updateScopeCounts } from './prscope.js';
+import { updateReviewModeVisibility } from './reviewflow.js';
 import { onStream, openStream, closeStream, streamOpen, streamTrafficAt } from './stream.js';
 
 let reconnectTimer = null;
@@ -141,6 +142,7 @@ export async function handleGitStatus(data) {
   await refreshUnpushed(data);
 
   updateSidebarToggleState();
+  updateReviewModeVisibility();
   if (treeEl?.classList.contains('changed-only') && !hasGitView()) {
     await setSidebarMode('files');
   }

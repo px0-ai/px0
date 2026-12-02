@@ -63,7 +63,8 @@ globalThis.document = {
 globalThis.window = globalThis;
 globalThis.location = { href: 'http://localhost:7777/' };
 
-const { getMode, setMode, getLayout, setLayout, setAuditDrawer, isAuditDrawerOpen } = await import('./reviewflow.js');
+const { getMode, setMode, getLayout, setLayout, setAuditDrawer, isAuditDrawerOpen, hasReviewMode, updateReviewModeVisibility } = await import('./reviewflow.js');
+const { S } = await import('./state.js');
 const { isHousekeepingFile, classifyFileRole, computeFileRisk, buildStoryChapters } = await import('./reviewwalkthrough.js');
 const { thrMd } = await import('./thread.js');
 
@@ -162,4 +163,50 @@ test('computes file risk from auth, panic, and edge cases', () => {
     understanding: { fastReturns: [], edgeCases: [] }
   });
   assert.equal(low.level, 'low');
+});
+
+test('gates Review mode visibility on PR, local changes, or unpushed commits', () => {
+  const modeSwitch = document.querySelector('#mode-switch');
+
+  // Clean non-git or clean git repo with no PR/changes/unpushed commits
+  S.meta = { git: false, gitChanges: 0 };
+  S.unpushedCount = 0;
+  assert.equal(hasReviewMode(), false);
+  assert.equal(updateReviewModeVisibility(), false);
+  assert.equal(modeSwitch.hidden, true);
+
+  S.meta = { git: true, gitChanges: 0 };
+  S.unpushedCount = 0;
+  assert.equal(hasReviewMode(), false);
+  assert.equal(updateReviewModeVisibility(), false);
+  assert.equal(modeSwitch.hidden, true);
+
+  // Dirty working tree enables Review mode
+  S.meta = { git: true, gitChanges: 2 };
+  assert.equal(hasReviewMode(), true);
+  assert.equal(updateReviewModeVisibility(), true);
+  assert.equal(modeSwitch.hidden, false);
+
+  // Unpushed commits enable Review mode even with a clean tree
+  S.meta = { git: true, gitChanges: 0 };
+  S.unpushedCount = 1;
+  assert.equal(hasReviewMode(), true);
+  assert.equal(updateReviewModeVisibility(), true);
+  assert.equal(modeSwitch.hidden, false);
+
+  // PR mode enables Review mode even with a clean tree and 0 unpushed
+  S.meta = { git: true, gitChanges: 0, pr: { number: 42 } };
+  S.unpushedCount = 0;
+  assert.equal(hasReviewMode(), true);
+  assert.equal(updateReviewModeVisibility(), true);
+  assert.equal(modeSwitch.hidden, false);
+
+  // Losing all reviewable changes exits Review mode back to Code mode
+  setMode('review');
+  assert.equal(getMode(), 'review');
+  S.meta = { git: true, gitChanges: 0 };
+  S.unpushedCount = 0;
+  updateReviewModeVisibility();
+  assert.equal(modeSwitch.hidden, true);
+  assert.equal(getMode(), 'code');
 });

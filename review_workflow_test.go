@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -475,6 +476,83 @@ func TestReviewWalkthroughEndpoint(t *testing.T) {
 
 	if resp.Files == nil {
 		t.Fatalf("expected non-nil files array")
+	}
+}
+
+func TestReviewWalkthroughCleanRepoAndUnpushedRange(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	// Set up a bare upstream remote and a local clone with one initial commit pushed.
+	remote := t.TempDir()
+	runGit(remote, "init", "--bare")
+
+	local := t.TempDir()
+	runGit(local, "init")
+	runGit(local, "remote", "add", "origin", remote)
+	if err := os.WriteFile(filepath.Join(local, "a.go"), []byte("package p\n\nfunc A() int { return 1 }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(local, "add", ".")
+	runGit(local, "commit", "-m", "initial commit")
+	runGit(local, "push", "-u", "origin", "HEAD")
+
+	// 1. Clean repo synced with upstream: walkthrough should return 0 files (no HEAD~1..HEAD fallback).
+	ix := NewIndex(local)
+	ix.Build()
+	s := NewServer(ix, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/review/walkthrough", nil)
+	rec := httptest.NewRecorder()
+	s.handleReviewWalkthrough(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var cleanResp ReviewWalkthroughResponse
+	if err := json.NewDecoder(rec.Body).Decode(&cleanResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(cleanResp.Files) != 0 {
+		t.Fatalf("expected 0 files on clean synced repo, got %d (%+v)", len(cleanResp.Files), cleanResp.Files)
+	}
+
+	// 2. Add a local unpushed commit: walkthrough should diff upstream..HEAD.
+	if err := os.WriteFile(filepath.Join(local, "a.go"), []byte("package p\n\nfunc A() int { return 2 }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(local, "add", "a.go")
+	runGit(local, "commit", "-m", "unpushed change")
+	ix.UpdateGitStatus()
+
+	rec2 := httptest.NewRecorder()
+	s.handleReviewWalkthrough(rec2, httptest.NewRequest(http.MethodGet, "/api/review/walkthrough", nil))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	var unpushedResp ReviewWalkthroughResponse
+	if err := json.NewDecoder(rec2.Body).Decode(&unpushedResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(unpushedResp.Files) != 1 || unpushedResp.Files[0].Path != "a.go" {
+		t.Fatalf("expected 1 unpushed file a.go, got %+v", unpushedResp.Files)
+	}
+	if unpushedResp.HeadRef != "HEAD" {
+		t.Fatalf("expected headRef HEAD, got %q", unpushedResp.HeadRef)
 	}
 }
 

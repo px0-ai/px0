@@ -32,7 +32,7 @@ import { initPRScope } from './prscope.js';
 import { initEditView } from './editview.js';
 import { initNewItem } from './newitem.js';
 import { initTips, startTipsAsync } from './tips.js';
-import { initReviewFlow, setMode, refreshReviewWorkspace } from './reviewflow.js';
+import { initReviewFlow, setMode, refreshReviewWorkspace, updateReviewModeVisibility } from './reviewflow.js';
 
 // Initialize all subsystems
 initRenderer();
@@ -98,6 +98,7 @@ initPRScope();
   if (S.meta.metrics) updateMetricsDisplay(S.meta.metrics);
   refreshLspMenu();
   updateSidebarToggleState();
+  updateReviewModeVisibility();
   syncGitPanelMeta();
   applyAgentMeta();
   initPR();
@@ -138,6 +139,7 @@ initPRScope();
     // still belongs in Git view, which is the only place they are listed.
     await refreshUnpushed();
     const showGit = hasGitView();
+    updateReviewModeVisibility();
     await setSidebarMode(showGit ? 'git' : 'files', { expandDirty: showGit });
     return !!(S.meta?.git && ((S.meta.gitChanges > 0) || S.meta?.pr));
   };
@@ -198,6 +200,7 @@ initPRScope();
           clearInterval(timer);
           S.meta = m;
           updateSidebarToggleState();
+          updateReviewModeVisibility();
           syncGitPanelMeta();
           updateStatus();
           setAutoRevealSuppressed(true);

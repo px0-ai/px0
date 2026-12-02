@@ -1149,6 +1149,7 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 		baseRef          = diffBase
 		headRef          = "working-tree"
 		isPR             = s.pr != nil && prHeadSHA != ""
+		isUnpushedRange  = false
 		totalAdditions   = 0
 		totalDeletions   = 0
 	)
@@ -1171,19 +1172,18 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 			targets = append(targets, targetFile{path: path, status: status})
 		}
 
-		// If working tree is clean, fallback to HEAD~1..HEAD so the reviewer has immediate diff to inspect
+		// If the working tree is clean, review unpushed commits ahead of the
+		// branch's upstream (@{u}..HEAD) when any exist. Otherwise leave empty.
 		if len(targets) == 0 && gitAvailable(root) {
-			if headOut, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "HEAD").Output(); err == nil {
-				headSHA := strings.TrimSpace(string(headOut))
-				if cfList := gitCommitFiles(root, headSHA); len(cfList) > 0 {
-					baseRef = "HEAD~1"
-					if len(headSHA) > 7 {
-						headRef = headSHA[:7]
-					} else {
-						headRef = headSHA
-					}
-					for _, cf := range cfList {
-						targets = append(targets, targetFile{path: cf.Path, status: cf.Status})
+			if upstream := gitUpstreamRef(root); upstream != "" {
+				if ahead, _, hasUpstream := gitAheadBehind(root); hasUpstream && ahead > 0 {
+					if cfList := gitRangeFiles(root, upstream, "HEAD"); len(cfList) > 0 {
+						baseRef = upstream
+						headRef = "HEAD"
+						isUnpushedRange = true
+						for _, cf := range cfList {
+							targets = append(targets, targetFile{path: cf.Path, status: cf.Status})
+						}
 					}
 				}
 			}
@@ -1201,8 +1201,8 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 			if diffText == "" {
 				diffText = gitDiffAgainst(root, target.path, diffBase)
 			}
-		} else if baseRef == "HEAD~1" {
-			diffText = gitDiffBetween(root, target.path, "HEAD~1", "HEAD")
+		} else if isUnpushedRange {
+			diffText = gitDiffBetween(root, target.path, baseRef, "HEAD")
 		} else {
 			diffText = gitDiffAgainst(root, target.path, baseRef)
 		}
