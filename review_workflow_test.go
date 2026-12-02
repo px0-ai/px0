@@ -701,3 +701,145 @@ func TestReviewWorkflowRunStopNilManagerReturns503(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewWorkflowStalenessOnNewCommit(t *testing.T) {
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "initial")
+
+	ix := NewIndex(dir)
+	ix.Build()
+	s := &Server{ix: ix}
+	s.reviewFlow = newReviewWorkflowManager(s)
+
+	firstHead := gitHeadSHA(dir)
+	if firstHead == "" {
+		t.Fatal("expected non-empty git HEAD SHA")
+	}
+
+	run, err := s.reviewFlow.Run("standard", 0)
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if run.HeadSHA != firstHead {
+		t.Fatalf("expected run.HeadSHA=%q, got %q", firstHead, run.HeadSHA)
+	}
+	if run.Stale {
+		t.Fatalf("expected fresh run not to be stale")
+	}
+
+	// Add a new commit so HEAD moves
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() { println(1) }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "second commit")
+	secondHead := gitHeadSHA(dir)
+	if secondHead == firstHead {
+		t.Fatal("expected HEAD SHA to change after new commit")
+	}
+
+	staleRun := s.reviewFlow.getRun()
+	if !staleRun.Stale {
+		t.Fatalf("expected run to be marked stale after new commit")
+	}
+	if staleRun.CurrentHead != secondHead {
+		t.Fatalf("expected CurrentHead=%q, got %q", secondHead, staleRun.CurrentHead)
+	}
+	if !strings.Contains(staleRun.StaleReason, shortCommitSHA(firstHead)) || !strings.Contains(staleRun.StaleReason, shortCommitSHA(secondHead)) {
+		t.Fatalf("expected StaleReason to mention old and new commit SHAs, got %q", staleRun.StaleReason)
+	}
+
+	// Rerun on new commit clears staleness
+	rerun, err := s.reviewFlow.Run("standard", 0)
+	if err != nil {
+		t.Fatalf("Rerun failed: %v", err)
+	}
+	if rerun.Stale {
+		t.Fatalf("expected rerun not to be stale")
+	}
+	if rerun.HeadSHA != secondHead {
+		t.Fatalf("expected rerun.HeadSHA=%q, got %q", secondHead, rerun.HeadSHA)
+	}
+}
+
+func TestHandleCodeUnderstanding(t *testing.T) {
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test User")
+
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc StartServer() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "web", "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "web", "src", "main.js"), []byte("export function bootApp() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+
+	// Modify main.go so changes scope has something to show
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc StartServer() {}\nfunc NewHandler() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	ix := NewIndex(dir)
+	ix.Build()
+	s := &Server{ix: ix}
+
+	// 1. Codebase scope
+	req := httptest.NewRequest(http.MethodGet, "/api/understanding?scope=codebase", nil)
+	rec := httptest.NewRecorder()
+	s.handleCodeUnderstanding(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp CodeUnderstandingResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+	if resp.Scope != "codebase" || resp.TotalFiles < 2 {
+		t.Fatalf("unexpected codebase response: %+v", resp)
+	}
+	if len(resp.Entrypoints) == 0 || len(resp.Modules) == 0 || len(resp.ReadingPath) == 0 {
+		t.Fatalf("expected entrypoints, modules, and readingPath to be populated: %+v", resp)
+	}
+
+	// 2. Changes scope
+	req2 := httptest.NewRequest(http.MethodGet, "/api/understanding?scope=changes", nil)
+	rec2 := httptest.NewRecorder()
+	s.handleCodeUnderstanding(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for changes scope, got %d", rec2.Code)
+	}
+	var resp2 CodeUnderstandingResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("failed to unmarshal changes response: %v", err)
+	}
+	if resp2.Scope != "changes" || !resp2.HasChanges || len(resp2.Changed) != 1 || resp2.Changed[0].Path != "main.go" {
+		t.Fatalf("unexpected changes response: %+v", resp2)
+	}
+}

@@ -6,10 +6,12 @@ import { layout } from './renderer.js';
 import { thrMd } from './thread.js';
 import { onStream, setStreamTopic, watchThread } from './stream.js';
 import { initReviewWalkthrough, loadReviewWalkthrough, setWalkthroughHooks, refreshOverviewAuditCards } from './reviewwalkthrough.js';
+import { initCodeUnderstanding, loadCodeUnderstanding, disconnectUnderstandingStream, setUnderstandingHooks } from './understanding.js';
 
-let currentMode = 'code'; // 'code' | 'review'
+let currentMode = 'code'; // 'code' | 'review' | 'understanding'
 let auditDrawerOpen = false;
 let currentLayout = (typeof localStorage !== 'undefined' && localStorage.getItem('px0-review-layout')) || 'vertical';
+let lastKnownHeadSha = '';
 let reviewConfig = {
   name: 'PR Review Workflow',
   stages: [
@@ -123,35 +125,57 @@ export function setLayout(l) {
 }
 
 export function setMode(mode) {
+  if (mode !== 'code' && mode !== 'review' && mode !== 'understanding') mode = 'code';
   if (mode === currentMode) return;
   currentMode = mode;
 
   const btnCode = $('#btn-mode-code');
   const btnReview = $('#btn-mode-review');
+  const btnUnderstanding = $('#btn-mode-understanding');
   const reviewView = $('#review-view');
+  const understandingView = $('#understanding-view');
   const editor = $('#editor');
   const returnPill = $('#review-return-pill');
 
+  document.body.classList.toggle('in-review-mode', mode === 'review');
+  document.body.classList.toggle('in-understanding-mode', mode === 'understanding');
+
+  if (btnCode) btnCode.classList.toggle('active', mode === 'code');
+  if (btnReview) btnReview.classList.toggle('active', mode === 'review');
+  if (btnUnderstanding) btnUnderstanding.classList.toggle('active', mode === 'understanding');
+
   if (mode === 'review') {
-    document.body.classList.add('in-review-mode');
-    if (btnCode) btnCode.classList.remove('active');
-    if (btnReview) btnReview.classList.add('active');
+    // Keep right sidebars closed when entering Review Mode
+    document.body.classList.add('threads-hidden', 'right-hidden');
+    $('#btn-top-threads')?.classList.remove('active');
+    $('#btn-open-right')?.classList.remove('active');
     if (editor) editor.hidden = true;
+    if (understandingView) understandingView.hidden = true;
     if (reviewView) reviewView.hidden = false;
     if (returnPill) returnPill.hidden = true;
+    disconnectUnderstandingStream();
     setLayout(currentLayout);
     loadReviewWalkthrough(false);
     renderPipeline();
     renderActiveStage();
     loadWorkflowStatus();
     connectWorkflowStream();
-  } else {
-    document.body.classList.remove('in-review-mode');
-    if (btnReview) btnReview.classList.remove('active');
-    if (btnCode) btnCode.classList.add('active');
+  } else if (mode === 'understanding') {
+    document.body.classList.add('threads-hidden', 'right-hidden');
+    $('#btn-top-threads')?.classList.remove('active');
+    $('#btn-open-right')?.classList.remove('active');
+    if (editor) editor.hidden = true;
     if (reviewView) reviewView.hidden = true;
+    if (understandingView) understandingView.hidden = false;
+    if (returnPill) returnPill.hidden = true;
+    disconnectWorkflowStream();
+    loadCodeUnderstanding(false);
+  } else {
+    if (reviewView) reviewView.hidden = true;
+    if (understandingView) understandingView.hidden = true;
     if (editor) editor.hidden = false;
     disconnectWorkflowStream();
+    disconnectUnderstandingStream();
     layout();
     if (lastJumpContext && returnPill) {
       returnPill.hidden = false;
@@ -166,24 +190,53 @@ export function hasReviewMode() {
 }
 
 export function updateReviewModeVisibility() {
-  const available = hasReviewMode();
+  // Always keep the top mode switch visible so users can open Review (which
+  // shows "Nothing to review" when clean) or Code Understanding anytime.
   const modeSwitch = $('#mode-switch');
-  if (modeSwitch) modeSwitch.hidden = !available;
-  if (!available) {
-    lastJumpContext = null;
-    const returnPill = $('#review-return-pill');
-    if (returnPill) returnPill.hidden = true;
-    if (currentMode === 'review') {
-      setMode('code');
-    }
-  }
-  return available;
+  if (modeSwitch) modeSwitch.hidden = false;
+  return hasReviewMode();
 }
 
 export function refreshReviewWorkspace() {
   if (currentMode === 'review') {
     loadReviewWalkthrough(false);
+    loadWorkflowStatus();
+  } else if (currentMode === 'understanding') {
+    loadCodeUnderstanding(false);
   }
+}
+
+export function onGitStateChanged(data) {
+  const newHead = data?.head || data?.headSha || data?.headCommit || '';
+  if (newHead) lastKnownHeadSha = newHead;
+  if (currentMode === 'review') {
+    loadReviewWalkthrough(false);
+    loadWorkflowStatus();
+  } else if (currentRun) {
+    loadWorkflowStatus();
+  }
+  if (currentMode === 'understanding') {
+    loadCodeUnderstanding(false);
+  }
+}
+
+export function isRunStale(run = currentRun) {
+  if (!run) return false;
+  if (run.stale || run.Stale) return true;
+  const runHead = run.headSha || run.HeadSHA || '';
+  const liveHead = run.currentHead || run.CurrentHead || lastKnownHeadSha || '';
+  return !!(runHead && liveHead && runHead !== liveHead);
+}
+
+export function getStaleReason(run = currentRun) {
+  if (!run) return '';
+  if (run.staleReason || run.StaleReason) return run.staleReason || run.StaleReason;
+  const runHead = run.headSha || run.HeadSHA || '';
+  const liveHead = run.currentHead || run.CurrentHead || lastKnownHeadSha || '';
+  if (runHead && liveHead && runHead !== liveHead) {
+    return `Commit changed (${runHead.slice(0, 7)} → ${liveHead.slice(0, 7)}) since this analysis ran.`;
+  }
+  return 'Commit or working tree changed since this analysis ran.';
 }
 
 export function setAuditDrawer(open, stageIdx = null) {
@@ -229,7 +282,12 @@ export function initReviewFlow() {
       const stages = (runStages && runStages.length === stagesList.length)
         ? runStages
         : stagesList.map(s => ({ def: s, status: 'pending' }));
-      return { stages, run: currentRun };
+      return {
+        stages,
+        run: currentRun,
+        stale: isRunStale(currentRun),
+        staleReason: getStaleReason(currentRun)
+      };
     },
     openAuditStage: (idx) => setAuditDrawer(true, idx),
     runAudit: () => runWorkflow(0),
@@ -239,13 +297,30 @@ export function initReviewFlow() {
       setMode('code');
       if (path) openFile(path, { line: line || 1 });
     },
+    openUnderstanding: () => setMode('understanding'),
+    onHeadSha: (sha) => {
+      if (sha && sha !== lastKnownHeadSha) {
+        lastKnownHeadSha = sha;
+        renderPipeline();
+      }
+    },
     isInReviewMode: () => currentMode === 'review',
     toggleAuditDrawer: () => setAuditDrawer(!auditDrawerOpen),
     isAuditDrawerOpen: () => auditDrawerOpen,
     closeAuditDrawer: () => setAuditDrawer(false)
   });
 
+  setUnderstandingHooks({
+    jumpToCode: (path, line, label) => {
+      lastJumpContext = { path, line, stageTitle: label || 'Code Understanding' };
+      setMode('code');
+      if (path) openFile(path, { line: line || 1 });
+    },
+    openReview: () => setMode('review')
+  });
+
   initReviewWalkthrough();
+  initCodeUnderstanding();
   wireModeControls();
   wireAuditDrawerControls();
   wireLayoutControls();
@@ -270,12 +345,17 @@ function wireAuditDrawerControls() {
 function wireModeControls() {
   const btnCode = $('#btn-mode-code');
   const btnReview = $('#btn-mode-review');
+  const btnUnderstanding = $('#btn-mode-understanding');
   if (btnCode) btnCode.onclick = () => setMode('code');
   if (btnReview) btnReview.onclick = () => setMode('review');
+  if (btnUnderstanding) btnUnderstanding.onclick = () => setMode('understanding');
 
   const returnBtn = $('#btn-return-to-review');
   if (returnBtn) {
-    returnBtn.onclick = () => setMode('review');
+    returnBtn.onclick = () => {
+      const target = lastJumpContext?.stageTitle === 'Code Understanding' ? 'understanding' : 'review';
+      setMode(target);
+    };
   }
   const dismissBtn = $('#btn-dismiss-review-return');
   if (dismissBtn) {
@@ -286,7 +366,7 @@ function wireModeControls() {
     };
   }
 
-  // Keyboard shortcuts: Mod+Shift+V (Review Mode), Mod+Shift+C (Code Mode)
+  // Keyboard shortcuts: Mod+Shift+V (Review), Mod+Shift+U (Code Understanding), Mod+Shift+C (Code)
   document.addEventListener('keydown', (e) => {
     const isEditable = (el) => {
       if (!el) return false;
@@ -296,13 +376,11 @@ function wireModeControls() {
     if (isEditable(document.activeElement) || isEditable(e.target)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.shiftKey && (e.key === 'V' || e.key === 'v')) {
-      if (currentMode === 'review') {
-        e.preventDefault();
-        setMode('code');
-      } else if (hasReviewMode()) {
-        e.preventDefault();
-        setMode('review');
-      }
+      e.preventDefault();
+      setMode(currentMode === 'review' ? 'code' : 'review');
+    } else if (mod && e.shiftKey && (e.key === 'U' || e.key === 'u')) {
+      e.preventDefault();
+      setMode(currentMode === 'understanding' ? 'code' : 'understanding');
     } else if (mod && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
       e.preventDefault();
       setMode('code');
@@ -470,9 +548,20 @@ function renderPipeline() {
     ? runStages
     : stagesList.map(s => ({ def: s, status: 'pending' }));
 
+  const stale = isRunStale(currentRun);
   const auditBtn = $('#btn-rv-audit-drawer');
   if (auditBtn) {
     auditBtn.classList.toggle('running', currentRun?.status === 'running');
+    auditBtn.classList.toggle('stale', stale);
+  }
+
+  const staleBanner = $('#rv-stale-banner');
+  const staleReasonEl = $('#rv-stale-reason');
+  if (staleBanner) {
+    staleBanner.hidden = !stale;
+    if (stale && staleReasonEl) {
+      staleReasonEl.textContent = getStaleReason(currentRun);
+    }
   }
 
   container.innerHTML = '';
@@ -503,9 +592,21 @@ function renderPipeline() {
 
   // Update Run / Stop buttons
   const isRunning = (currentRun?.status || currentRun?.Status) === 'running';
+  const hasPreviousRun = !!currentRun && !isRunning;
   const btnRun = $('#btn-run-review-flow');
+  const btnRunLabel = $('#btn-run-review-label');
   const btnStop = $('#btn-stop-review-flow');
-  if (btnRun) btnRun.hidden = isRunning;
+  if (btnRun) {
+    btnRun.hidden = isRunning;
+    btnRun.disabled = false;
+    btnRun.classList.toggle('stale-alive', stale);
+    btnRun.title = stale
+      ? 'Commit changed — click to rerun all AI audit stages'
+      : (hasPreviousRun ? 'Rerun all AI audit stages' : 'Run all AI audit stages');
+  }
+  if (btnRunLabel) {
+    btnRunLabel.textContent = (stale || hasPreviousRun) ? 'Rerun' : 'Run';
+  }
   if (btnStop) btnStop.hidden = !isRunning;
 
   refreshOverviewAuditCards();
@@ -785,6 +886,9 @@ function renderThreadTranscript(t) {
 function wirePipelineActions() {
   const btnRun = $('#btn-run-review-flow');
   if (btnRun) btnRun.onclick = () => runWorkflow(0);
+
+  const btnRerunStale = $('#btn-rerun-stale-audit');
+  if (btnRerunStale) btnRerunStale.onclick = () => runWorkflow(0);
 
   const btnStop = $('#btn-stop-review-flow');
   if (btnStop) btnStop.onclick = stopWorkflow;

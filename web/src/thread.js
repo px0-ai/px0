@@ -735,6 +735,10 @@ export function initThreads() {
   });
   if (!thrEl.listView) return;
 
+  // Keep the dedicated threads right sidebar closed by default on startup.
+  document.body.classList.add('threads-hidden');
+  $('#btn-top-threads')?.classList.remove('active');
+
   setThreadHandler(newThread);
   registerAgentPicker({ el: $('.thr-compose'), harnessSelect: $('#thr-harness'), modelSelect: $('#thr-model') });
 

@@ -20,11 +20,13 @@ let activeReplyTo = null;  // commentId | null
 
 // Callbacks injected by reviewflow.js to avoid circular imports
 let hooks = {
-  getAuditState: () => ({ stages: [], run: null }),
+  getAuditState: () => ({ stages: [], run: null, stale: false, staleReason: '' }),
   openAuditStage: () => {},
   runAudit: () => {},
   stopAudit: () => {},
   jumpToCode: () => {},
+  openUnderstanding: () => {},
+  onHeadSha: () => {},
   isInReviewMode: () => false,
   toggleAuditDrawer: () => {},
   isAuditDrawerOpen: () => false,
@@ -331,6 +333,7 @@ export async function loadReviewWalkthrough(showFeedback = false) {
   try {
     const data = await api('/api/review/walkthrough');
     walkthroughData = data;
+    if (data.headSha && hooks.onHeadSha) hooks.onHeadSha(data.headSha);
     loadReviewedState();
     await loadPRCommentsForReview();
 
@@ -557,15 +560,23 @@ function renderCanvas() {
 
   const files = walkthroughData.files || [];
   if (files.length === 0) {
+    const notGit = S.meta && S.meta.git === false;
     inner.innerHTML = `
       <div class="review-empty-state">
-        <h3>No changes to review</h3>
-        <p>Working tree is clean and there is no active diff range. Switch to Code Navigator to browse the repository.</p>
-        <button type="button" class="rv-btn-secondary" id="rv-empty-open-code">Open Code Navigator</button>
+        <h3>Nothing to review</h3>
+        <p>${notGit
+          ? 'This workspace is not a Git repository, so there are no local diffs to review.'
+          : 'Your working tree is clean with no local changes, unpushed commits, or active pull request.'}</p>
+        <div class="rv-empty-actions">
+          <button type="button" class="rv-btn-primary" id="rv-empty-open-understanding">Open Code Understanding</button>
+          <button type="button" class="rv-btn-secondary" id="rv-empty-open-code">Open Code Navigator</button>
+        </div>
       </div>
     `;
-    const btn = inner.querySelector('#rv-empty-open-code');
-    if (btn) btn.onclick = () => hooks.jumpToCode(null, null, 'Review');
+    const btnCode = inner.querySelector('#rv-empty-open-code');
+    if (btnCode) btnCode.onclick = () => hooks.jumpToCode(null, null, 'Review');
+    const btnUnd = inner.querySelector('#rv-empty-open-understanding');
+    if (btnUnd) btnUnd.onclick = () => hooks.openUnderstanding();
     return;
   }
 
@@ -602,8 +613,20 @@ function renderOverview(inner, files) {
   const firstChapter = chapters[0];
   const commits = walkthroughData.commits || [];
 
-  const { stages, run } = hooks.getAuditState();
+  const { stages, run, stale, staleReason } = hooks.getAuditState();
   const isRunning = run?.status === 'running';
+  const hasPrevRun = !!run && !isRunning;
+  const auditBtnLabel = isRunning ? 'Stop AI Audit' : (stale || hasPrevRun ? 'Rerun Analysis' : 'Run AI Audit');
+
+  const staleOverviewHtml = stale ? `
+    <div class="rv-stale-banner rv-stale-overview" role="status">
+      <div class="rv-stale-text">
+        <strong>Analysis is stale</strong>
+        <span>${esc(staleReason || 'Commit changed since this analysis ran.')}</span>
+      </div>
+      <button type="button" class="rv-stale-rerun-btn" id="rv-overview-rerun-stale">Rerun Analysis</button>
+    </div>
+  ` : '';
 
   const commitsHtml = commits.length > 0 ? `
     <div class="rv-commits-list">
@@ -675,10 +698,12 @@ function renderOverview(inner, files) {
       ${commitsHtml}
       <div class="rv-overview-actions">
         ${firstChapter ? `<button type="button" class="rv-btn-primary" id="rv-start-walkthrough">Start Guided Walkthrough →</button>` : ''}
-        <button type="button" class="rv-btn-secondary" id="rv-overview-run-audit">${isRunning ? 'Stop AI Audit' : 'Run AI Audit'}</button>
+        <button type="button" class="rv-btn-secondary ${stale ? 'stale-alive' : ''}" id="rv-overview-run-audit">${auditBtnLabel}</button>
         <button type="button" class="rv-btn-secondary" id="rv-overview-open-code">Switch to Code Navigator</button>
       </div>
     </section>
+
+    ${staleOverviewHtml}
 
     <section class="rv-signal-grid">
       <div class="rv-signal-card">
@@ -741,6 +766,14 @@ function renderOverview(inner, files) {
         hooks.openAuditStage(0);
         hooks.runAudit();
       }
+    };
+  }
+
+  const rerunStaleBtn = inner.querySelector('#rv-overview-rerun-stale');
+  if (rerunStaleBtn) {
+    rerunStaleBtn.onclick = () => {
+      hooks.openAuditStage(0);
+      hooks.runAudit();
     };
   }
 

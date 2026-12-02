@@ -39,8 +39,13 @@ globalThis.document = {
   body: {
     classList: {
       classes: new Set(),
-      add(c) { this.classes.add(c); },
-      remove(c) { this.classes.delete(c); },
+      add(...cs) { cs.forEach(c => this.classes.add(c)); },
+      remove(...cs) { cs.forEach(c => this.classes.delete(c)); },
+      toggle(c, force) {
+        const on = force === undefined ? !this.classes.has(c) : !!force;
+        if (on) this.classes.add(c); else this.classes.delete(c);
+        return on;
+      },
       contains(c) { return this.classes.has(c); }
     }
   },
@@ -63,7 +68,7 @@ globalThis.document = {
 globalThis.window = globalThis;
 globalThis.location = { href: 'http://localhost:7777/' };
 
-const { getMode, setMode, getLayout, setLayout, setAuditDrawer, isAuditDrawerOpen, hasReviewMode, updateReviewModeVisibility } = await import('./reviewflow.js');
+const { getMode, setMode, getLayout, setLayout, setAuditDrawer, isAuditDrawerOpen, hasReviewMode, updateReviewModeVisibility, isRunStale, getStaleReason } = await import('./reviewflow.js');
 const { S } = await import('./state.js');
 const { isHousekeepingFile, classifyFileRole, computeFileRisk, buildStoryChapters } = await import('./reviewwalkthrough.js');
 const { thrMd } = await import('./thread.js');
@@ -165,7 +170,7 @@ test('computes file risk from auth, panic, and edge cases', () => {
   assert.equal(low.level, 'low');
 });
 
-test('gates Review mode visibility on PR, local changes, or unpushed commits', () => {
+test('keeps mode switch visible even when clean and supports Code Understanding mode', () => {
   const modeSwitch = document.querySelector('#mode-switch');
 
   // Clean non-git or clean git repo with no PR/changes/unpushed commits
@@ -173,40 +178,59 @@ test('gates Review mode visibility on PR, local changes, or unpushed commits', (
   S.unpushedCount = 0;
   assert.equal(hasReviewMode(), false);
   assert.equal(updateReviewModeVisibility(), false);
-  assert.equal(modeSwitch.hidden, true);
+  assert.equal(modeSwitch.hidden, false);
 
   S.meta = { git: true, gitChanges: 0 };
   S.unpushedCount = 0;
   assert.equal(hasReviewMode(), false);
   assert.equal(updateReviewModeVisibility(), false);
-  assert.equal(modeSwitch.hidden, true);
+  assert.equal(modeSwitch.hidden, false);
 
-  // Dirty working tree enables Review mode
+  // Dirty working tree reports reviewable changes
   S.meta = { git: true, gitChanges: 2 };
   assert.equal(hasReviewMode(), true);
   assert.equal(updateReviewModeVisibility(), true);
   assert.equal(modeSwitch.hidden, false);
 
-  // Unpushed commits enable Review mode even with a clean tree
+  // Unpushed commits report reviewable changes even with a clean tree
   S.meta = { git: true, gitChanges: 0 };
   S.unpushedCount = 1;
   assert.equal(hasReviewMode(), true);
   assert.equal(updateReviewModeVisibility(), true);
-  assert.equal(modeSwitch.hidden, false);
 
-  // PR mode enables Review mode even with a clean tree and 0 unpushed
+  // PR mode reports reviewable changes even with a clean tree and 0 unpushed
   S.meta = { git: true, gitChanges: 0, pr: { number: 42 } };
   S.unpushedCount = 0;
   assert.equal(hasReviewMode(), true);
   assert.equal(updateReviewModeVisibility(), true);
-  assert.equal(modeSwitch.hidden, false);
 
-  // Losing all reviewable changes exits Review mode back to Code mode
+  // Staying in Review mode when clean shows empty state instead of kicking out
   setMode('review');
   assert.equal(getMode(), 'review');
+  assert.equal(document.body.classList.contains('threads-hidden'), true);
   S.meta = { git: true, gitChanges: 0 };
   S.unpushedCount = 0;
   updateReviewModeVisibility();
-  assert.equal(modeSwitch.hidden, true);
+  assert.equal(modeSwitch.hidden, false);
+  assert.equal(getMode(), 'review');
+
+  // 3rd mode: Code Understanding
+  setMode('understanding');
+  assert.equal(getMode(), 'understanding');
+  assert.equal(document.body.classList.contains('in-understanding-mode'), true);
+  assert.equal(document.body.classList.contains('in-review-mode'), false);
+  assert.equal(document.body.classList.contains('threads-hidden'), true);
+
+  setMode('code');
   assert.equal(getMode(), 'code');
+  assert.equal(document.body.classList.contains('in-understanding-mode'), false);
+});
+
+test('detects stale analysis when commit SHA changes', () => {
+  assert.equal(isRunStale(null), false);
+  assert.equal(isRunStale({ headSha: 'aaaa1111', currentHead: 'aaaa1111' }), false);
+  assert.equal(isRunStale({ headSha: 'aaaa1111', currentHead: 'bbbb2222' }), true);
+  assert.match(getStaleReason({ headSha: 'aaaa1111', currentHead: 'bbbb2222' }), /aaaa111.*bbbb222/);
+  assert.equal(isRunStale({ stale: true, staleReason: 'Custom stale reason' }), true);
+  assert.equal(getStaleReason({ stale: true, staleReason: 'Custom stale reason' }), 'Custom stale reason');
 });

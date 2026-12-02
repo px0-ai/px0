@@ -17,6 +17,90 @@
 </head>
 <body class="right-hidden threads-hidden">
 <div id="app">
+  <!-- Top Control Bar (Level 1 Menu): Mode toggle + View actions -->
+  <header id="main-top-bar" class="main-top-bar">
+    <!-- Workplace mode switch: Code, Review, and Code Understanding -->
+    <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode">
+      <button id="btn-mode-code" class="active" title="Code Mode ({Mod+Shift+C})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        <span>Code</span>
+      </button>
+      <button id="btn-mode-review" title="Review Workflow ({Mod+Shift+V})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        <span>Review</span>
+        <span id="review-badge-status" class="review-status-dot" hidden></span>
+      </button>
+      <button id="btn-mode-understanding" title="Code Understanding ({Mod+Shift+U})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+        <span>Code Understanding</span>
+      </button>
+    </div>
+
+    <div class="main-top-bar-spacer"></div>
+
+    <!-- View-mode switches: Diff, Markdown preview, Edit controls, Sidebar toggle -->
+    <div id="view-switches">
+      <!-- Markdown tabs only: switch between the rendered file and its source -->
+      <div id="md-switch" class="view-switch" role="group" aria-label="Preview or source" hidden>
+        <button data-md="preview" title="Rendered view ({Alt+M})">Preview</button>
+        <button data-md="source" title="File source ({Alt+M})">Source</button>
+      </div>
+      <!-- Modified files in a git repo only: view the file's diff against HEAD -->
+      <div id="diff-switch" class="view-switch diff-dropdown" role="group" aria-label="Diff view" hidden>
+        <button id="diff-source" data-diff-opt="source" title="Show the file ({Mod+D})">Source</button>
+        <div class="diff-seg">
+        <button id="diff-btn" title="Show changes against HEAD ({Mod+D})">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="diff-btn-icon"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg>
+          <span class="diff-btn-label">Diff</span>
+          <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="diff-caret"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
+        </button>
+        <div id="diff-menu" class="diff-menu" role="menu">
+          <div class="diff-menu-header">Diff View Mode</div>
+          <button type="button" class="diff-menu-item" data-diff-opt="split" role="menuitem" title="Side-by-side split diff view">
+            <span class="diff-item-check" aria-hidden="true">✓</span>
+            <div class="diff-item-content">
+              <span class="diff-item-title">Split</span>
+              <span class="diff-item-desc">Side-by-side</span>
+            </div>
+            <span class="diff-item-badge">Default</span>
+          </button>
+          <button type="button" class="diff-menu-item" data-diff-opt="unified" role="menuitem" title="Inline unified diff view">
+            <span class="diff-item-check" aria-hidden="true">✓</span>
+            <div class="diff-item-content">
+              <span class="diff-item-title">Unified</span>
+              <span class="diff-item-desc">Inline unified</span>
+            </div>
+          </button>
+        </div>
+        </div>
+      </div>
+      <!-- Direct file edit controls -->
+      <div id="edit-switch" class="view-switch" role="group" aria-label="Edit controls" hidden>
+        <button id="btn-edit-mode" title="Edit this file ({Mod+E})">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          <span>Edit</span>
+        </button>
+        <button id="btn-save-file" class="edit-btn-save" title="Save changes ({Mod+S})" hidden>
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span>Save</span>
+        </button>
+        <button id="btn-cancel-edit" class="edit-btn-done" title="Exit edit mode" hidden>
+          <span>Done</span>
+        </button>
+      </div>
+      <!-- Threads button -->
+      <button id="btn-top-threads" class="top-bar-btn btn-top-threads" title="Agent Threads ({Alt+T})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Threads</span>
+        <span class="thr-tab-count" hidden></span>
+        <span class="thr-tab-dot" hidden></span>
+      </button>
+      <!-- Opens/toggles the right sidebar inspector (LSP & Tips) -->
+      <button id="btn-open-right" class="top-bar-btn open-right" title="Inspector (References, Symbols, Calls, Search, Tips) ({Mod+J})" aria-label="Toggle inspector"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+    </div>
+  </header>
+
+  <div id="app-body">
   <!-- SECTION: Sidebar (File explorer tree) -->
   <aside id="side">
     <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><button id="btn-new-file" class="mini" title="New File" aria-label="New File"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button><button id="btn-new-folder" class="mini" title="New Folder" aria-label="New Folder"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></button><button id="btn-collapse-tree" class="mini" title="Collapse all folders" aria-label="Collapse all folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg></button><button id="btn-expand-tree" class="mini" title="Expand all project folders (ignored folders stay closed)" aria-label="Expand all project folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg></button><button id="btn-reindex" class="mini" title="Re-index"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></span></header>
@@ -133,85 +217,6 @@
 
   <!-- SECTION: Main Editor Area -->
   <main id="main">
-    <!-- Top Control Bar (Level 1 Menu): Mode toggle + View actions -->
-    <header id="main-top-bar" class="main-top-bar">
-      <!-- Workplace mode switch: Code Mode vs Review Mode (shown only when PR, local changes, or unpushed commits exist) -->
-      <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode" hidden>
-        <button id="btn-mode-code" class="active" title="Code Mode ({Mod+Shift+C})">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-          <span>Code</span>
-        </button>
-        <button id="btn-mode-review" title="Review Workflow ({Mod+Shift+V})">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-          <span>Review</span>
-          <span id="review-badge-status" class="review-status-dot" hidden></span>
-        </button>
-      </div>
-
-      <div class="main-top-bar-spacer"></div>
-
-      <!-- View-mode switches: Diff, Markdown preview, Edit controls, Sidebar toggle -->
-      <div id="view-switches">
-        <!-- Markdown tabs only: switch between the rendered file and its source -->
-        <div id="md-switch" class="view-switch" role="group" aria-label="Preview or source" hidden>
-          <button data-md="preview" title="Rendered view ({Alt+M})">Preview</button>
-          <button data-md="source" title="File source ({Alt+M})">Source</button>
-        </div>
-        <!-- Modified files in a git repo only: view the file's diff against HEAD -->
-        <div id="diff-switch" class="view-switch diff-dropdown" role="group" aria-label="Diff view" hidden>
-          <button id="diff-source" data-diff-opt="source" title="Show the file ({Mod+D})">Source</button>
-          <div class="diff-seg">
-          <button id="diff-btn" title="Show changes against HEAD ({Mod+D})">
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="diff-btn-icon"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg>
-            <span class="diff-btn-label">Diff</span>
-            <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="diff-caret"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
-          </button>
-          <div id="diff-menu" class="diff-menu" role="menu">
-            <div class="diff-menu-header">Diff View Mode</div>
-            <button type="button" class="diff-menu-item" data-diff-opt="split" role="menuitem" title="Side-by-side split diff view">
-              <span class="diff-item-check" aria-hidden="true">✓</span>
-              <div class="diff-item-content">
-                <span class="diff-item-title">Split</span>
-                <span class="diff-item-desc">Side-by-side</span>
-              </div>
-              <span class="diff-item-badge">Default</span>
-            </button>
-            <button type="button" class="diff-menu-item" data-diff-opt="unified" role="menuitem" title="Inline unified diff view">
-              <span class="diff-item-check" aria-hidden="true">✓</span>
-              <div class="diff-item-content">
-                <span class="diff-item-title">Unified</span>
-                <span class="diff-item-desc">Inline unified</span>
-              </div>
-            </button>
-          </div>
-          </div>
-        </div>
-        <!-- Direct file edit controls -->
-        <div id="edit-switch" class="view-switch" role="group" aria-label="Edit controls" hidden>
-          <button id="btn-edit-mode" title="Edit this file ({Mod+E})">
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-            <span>Edit</span>
-          </button>
-          <button id="btn-save-file" class="edit-btn-save" title="Save changes ({Mod+S})" hidden>
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-            <span>Save</span>
-          </button>
-          <button id="btn-cancel-edit" class="edit-btn-done" title="Exit edit mode" hidden>
-            <span>Done</span>
-          </button>
-        </div>
-        <!-- Threads button -->
-        <button id="btn-top-threads" class="top-bar-btn btn-top-threads" title="Agent Threads ({Alt+T})">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>Threads</span>
-          <span class="thr-tab-count" hidden></span>
-          <span class="thr-tab-dot" hidden></span>
-        </button>
-        <!-- Opens/toggles the right sidebar inspector (LSP & Tips) -->
-        <button id="btn-open-right" class="top-bar-btn open-right" title="Inspector (References, Symbols, Calls, Search, Tips) ({Mod+J})" aria-label="Toggle inspector"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
-      </div>
-    </header>
-
     <!-- File Tabs (Level 2: directly below top menu bar) -->
     <div id="tabs"></div>
 
@@ -422,6 +427,15 @@
             </div>
           </div>
 
+          <!-- Stale Analysis Banner (shown when commit or diff base changed since last run) -->
+          <div id="rv-stale-banner" class="rv-stale-banner" role="status" hidden>
+            <div class="rv-stale-text">
+              <strong>Analysis is stale</strong>
+              <span id="rv-stale-reason">Commit changed since this analysis ran.</span>
+            </div>
+            <button type="button" id="btn-rerun-stale-audit" class="rv-stale-rerun-btn" title="Rerun all AI audit stages on the latest commit">Rerun Analysis</button>
+          </div>
+
           <!-- Compact Stage Selector Strip -->
           <div id="review-stages-container" class="rv-drawer-stages"></div>
 
@@ -485,6 +499,30 @@
             </div>
           </section>
         </aside>
+      </div>
+    </div>
+
+    <!-- Code Understanding Mode Workspace -->
+    <div id="understanding-view" class="understanding-view" hidden>
+      <header class="cu-header">
+        <div class="cu-header-left">
+          <span class="cu-title">Code Understanding</span>
+          <span id="cu-scope-subtitle" class="cu-subtitle">Explore how this codebase fits together</span>
+        </div>
+        <div class="cu-header-right">
+          <div class="rv-lens-switch" role="group" aria-label="Understanding scope">
+            <button type="button" class="cu-scope-btn active" data-cu-scope="codebase" title="Understand the whole codebase">Whole Codebase</button>
+            <button type="button" class="cu-scope-btn" data-cu-scope="changes" title="Understand current PR or local changes">PR / Changes</button>
+          </div>
+          <button type="button" id="btn-refresh-understanding" class="mini rv-icon-btn" title="Refresh code map" aria-label="Refresh code map">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+        </div>
+      </header>
+      <div id="cu-body" class="cu-body">
+        <div id="cu-content" class="cu-content">
+          <div class="review-empty-state"><div class="review-spinner"></div><p>Mapping codebase...</p></div>
+        </div>
       </div>
     </div>
 
@@ -816,6 +854,7 @@
       </div>
     </div>
   </aside>
+  </div>
 </div>
 
 <!-- SECTION: Command / File / Symbol Palette Modal (Cmd+K / Ctrl+P) -->

@@ -56,6 +56,11 @@ type ReviewWorkflowRun struct {
 	Stages      []*ReviewStageState `json:"stages"`
 	Created     int64               `json:"created"`
 	Updated     int64               `json:"updated"`
+	HeadSHA     string              `json:"headSha,omitempty"`
+	DiffBase    string              `json:"diffBase,omitempty"`
+	CurrentHead string              `json:"currentHead,omitempty"`
+	Stale       bool                `json:"stale,omitempty"`
+	StaleReason string              `json:"staleReason,omitempty"`
 }
 
 // ReviewWorkflowConfig holds the review workflow stages and metadata.
@@ -266,10 +271,64 @@ func copyRun(run *ReviewWorkflowRun) *ReviewWorkflowRun {
 	return &c
 }
 
+func gitHeadSHA(root string) string {
+	if root == "" || !gitAvailable(root) {
+		return ""
+	}
+	out, err := gitCmd(root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func shortCommitSHA(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+func (m *ReviewWorkflowManager) currentCommitState() (headSHA, diffBase string) {
+	if m.server == nil {
+		return "", ""
+	}
+	if m.server.ix != nil {
+		headSHA = gitHeadSHA(m.server.ix.Root())
+	}
+	if headSHA == "" {
+		headSHA = m.server.getPRHeadSHA()
+	}
+	diffBase = m.server.getDiffBase()
+	return headSHA, diffBase
+}
+
+func applyStaleness(c *ReviewWorkflowRun, curHead, curBase string) {
+	if c == nil {
+		return
+	}
+	c.CurrentHead = curHead
+	c.Stale = false
+	c.StaleReason = ""
+	if c.HeadSHA != "" && curHead != "" && c.HeadSHA != curHead {
+		c.Stale = true
+		c.StaleReason = fmt.Sprintf("Commit changed (%s → %s) since this analysis ran.", shortCommitSHA(c.HeadSHA), shortCommitSHA(curHead))
+		return
+	}
+	if c.DiffBase != "" && curBase != "" && c.DiffBase != curBase {
+		c.Stale = true
+		c.StaleReason = "Base branch or diff range changed since this analysis ran."
+	}
+}
+
 func (m *ReviewWorkflowManager) getRun() *ReviewWorkflowRun {
+	curHead, curBase := m.currentCommitState()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return copyRun(m.run)
+	c := copyRun(m.run)
+	applyStaleness(c, curHead, curBase)
+	return c
 }
 
 func (m *ReviewWorkflowManager) broadcastLocked(name string, v any) {
@@ -288,6 +347,7 @@ func (m *ReviewWorkflowManager) broadcastLocked(name string, v any) {
 
 // Run starts executing the chosen workflow sequentially stage by stage.
 func (m *ReviewWorkflowManager) Run(workflowID string, startStageIndex int) (*ReviewWorkflowRun, error) {
+	headSHA, diffBase := m.currentCommitState()
 	m.mu.Lock()
 
 	// Find the workflow definition
@@ -341,6 +401,9 @@ func (m *ReviewWorkflowManager) Run(workflowID string, startStageIndex int) (*Re
 		Stages:      stages,
 		Created:     time.Now().UnixMilli(),
 		Updated:     time.Now().UnixMilli(),
+		HeadSHA:     headSHA,
+		DiffBase:    diffBase,
+		CurrentHead: headSHA,
 	}
 	m.run = run
 
@@ -793,6 +856,7 @@ type ReviewWalkthroughResponse struct {
 	TotalDeletions int                     `json:"totalDeletions"`
 	BaseRef        string                  `json:"baseRef"`
 	HeadRef        string                  `json:"headRef"`
+	HeadSHA        string                  `json:"headSha,omitempty"`
 	PRMode         bool                    `json:"prMode"`
 	Title          string                  `json:"title,omitempty"`
 	Commits        []ReviewCommitInfo      `json:"commits,omitempty"`
@@ -1271,6 +1335,7 @@ func (s *Server) handleReviewWalkthrough(w http.ResponseWriter, r *http.Request)
 		TotalDeletions: totalDeletions,
 		BaseRef:        baseRef,
 		HeadRef:        headRef,
+		HeadSHA:        gitHeadSHA(root),
 		PRMode:         isPR,
 		Title:          title,
 		Commits:        commits,
