@@ -1,7 +1,7 @@
 // web/src/hover.js
 import { $, esc, S, doc_, api, isMac, MOD, withKeys } from './state.js';
 import { vp, editor, copyToClipboard } from './ui.js';
-import { paint } from './renderer.js';
+import { updateLinkDecoration } from './renderer.js';
 import { setLspState } from './status.js';
 import { wordAtPoint } from './cursor.js';
 import { gotoDefinition, findReferences } from './lsp.js';
@@ -35,7 +35,7 @@ export function onMove({ x, y, mod }) {
       S.link = at;
       vp.classList.toggle('linking', !!at);
       if (diffview) diffview.classList.toggle('linking', !!at);
-      paint();
+      updateLinkDecoration();
     }
     clearTimeout(hoverTimer);
     hideHover();
@@ -46,7 +46,7 @@ export function onMove({ x, y, mod }) {
     S.link = null;
     vp.classList.remove('linking');
     if (diffview) diffview.classList.remove('linking');
-    paint();
+    updateLinkDecoration();
   }
 
   // An open card is the keeper's business; moving under it must not re-arm a
@@ -125,7 +125,8 @@ export async function showHover(at, x, y) {
   };
   if (btnAi) btnAi.onclick = (e) => {
     e.stopPropagation();
-    const lineText = (d.lines && d.lines[at.line - 1]) || at.word || '';
+    const rawHtml = (d.lines && d.lines[at.line - 1]) || '';
+    const lineText = hoverLineToText(rawHtml) || at.word || '';
     const ext = d.path.split('.').pop() || '';
     const lineStr = 'line ' + at.line;
     const text = '@' + d.path + ' ' + lineStr + '\n```' + ext + '\n' + lineText + '\n```';
@@ -134,7 +135,7 @@ export async function showHover(at, x, y) {
   if (btnRefs) btnRefs.onclick = (e) => {
     e.stopPropagation();
     hideHover();
-    findReferences(at.word);
+    findReferences(at);
   };
   if (btnCalls) btnCalls.onclick = (e) => {
     e.stopPropagation();
@@ -146,6 +147,14 @@ export async function showHover(at, x, y) {
   hovercard.hidden = false;
   placeHover(ax, ay);
   hoverKeeper.open({ x: ax, y: ay });
+}
+
+function hoverLineToText(body) {
+  if (!body) return '';
+  if (!body.includes('<') && !body.includes('&')) return body;
+  const el = document.createElement('div');
+  el.innerHTML = body;
+  return el.textContent || '';
 }
 
 /* Anchor below the pointer, flipping above or inward when that would overflow
@@ -179,7 +188,7 @@ export function clearLink() {
     S.link = null;
     vp.classList.remove('linking');
     if (diffview) diffview.classList.remove('linking');
-    paint();
+    updateLinkDecoration();
   }
 }
 
