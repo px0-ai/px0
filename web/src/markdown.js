@@ -2,7 +2,7 @@
 import { $, $$, S, doc_, esc, api, isMac, MOD, LH } from './state.js';
 import { on } from './bus.js';
 import { vp, rowsEl, copyToClipboard, showToast } from './ui.js';
-import { render, paint, rowFor, markNodes } from './renderer.js';
+import { render, paint, rowFor, markNodes, lineTopY } from './renderer.js';
 import { openFile } from './tabs.js';
 import { updateStatus } from './status.js';
 import { pushHistory } from './history.js';
@@ -37,7 +37,7 @@ export function previewKind(d = doc_()) {
 export function previewing(d = doc_()) {
   const kind = previewKind(d);
   const on = kind === 'markdown' ? S.mdPreview : kind === 'table' ? S.tablePreview : false;
-  return !!(on && !d.mdError && !d.diffMode);
+  return !!(on && !d.mdError && !d.diffMode && !d.isEditing);
 }
 
 /* Show or hide the preview to match the active tab. Call whenever that changes. */
@@ -111,6 +111,7 @@ function scheduleMermaidThemeRender() {
 
 export function togglePreview() {
   const d = doc_();
+  if (d && d.isEditing) return;
   if (!previewKind(d)) { showToast('!', 'Preview works on Markdown, CSV and TSV files'); return; }
   hideHover();
   exitMermaidFullscreen();
@@ -356,7 +357,7 @@ function sourceTopLine() {
 /* Put a source line at the top of the code view. Rows are placed by LH, which
    wrapped rows outgrow, so correct against where the row was actually painted. */
 function sourceToLine(line) {
-  vp.scrollTop = (line - 1) * LH;
+  vp.scrollTop = lineTopY(line);
   for (let i = 0; i < 3; i++) {
     paint();
     const r = rowFor(line);
@@ -530,11 +531,6 @@ export function initMarkdown() {
       }
     });
   }
-  const copyMdBtn = $('#btn-copy-md');
-  if (copyMdBtn) {
-    copyMdBtn.addEventListener('click', () => copyFullMarkdown(copyMdBtn));
-  }
-
   on('tab:activated', () => syncPreview());
   on('tabs:cleared', () => syncPreview());
   on('theme:changed', scheduleMermaidThemeRender);
@@ -551,19 +547,6 @@ export function getDocRaw(d) {
       .catch(e => { d.rawTextPromise = null; throw e; });
   }
   return d.rawTextPromise;
-}
-
-export async function copyFullMarkdown(btn = null) {
-  const d = doc_();
-  if (!d) return;
-  const trigger = btn || $('#btn-copy-md');
-  try {
-    const raw = await getDocRaw(d);
-    const lineCount = raw.split('\n').length;
-    copyToClipboard(raw, `Copied ${d.name} (${lineCount.toLocaleString()} lines)`, trigger);
-  } catch (err) {
-    showToast('!', 'Failed to read markdown: ' + err.message);
-  }
 }
 
 export function getFragmentPlainText(frag) {

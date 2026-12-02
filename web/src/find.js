@@ -1,19 +1,33 @@
 // web/src/find.js
-import { $, S, doc_, api, debounce, LH } from './state.js';
+import { $, S, doc_, api, LH } from './state.js';
 import { on } from './bus.js';
 import { vp } from './ui.js';
-import { render, paint } from './renderer.js';
+import { render, paint, getLH, lineTopY } from './renderer.js';
 import { centerLine } from './tabs.js';
 import { updateStatus } from './status.js';
 import { mdview, previewing, findInPreview, showPreviewHit, clearPreviewMarks, previewHitOffsets, scrollPreviewTo } from './markdown.js';
+import { centerEditLine, editTextarea } from './editview.js';
 
 export const findbar = $('#findbar');
 export const findInput = $('#find-input');
 const findCase = $('#find-case');
 
+let findTimer = 0;
+let findSeq = 0;
+
 /* Text currently selected inside the editor viewport, reduced to its first
    non-empty line since find matches within a single line. */
 function editorSelection() {
+  const d = doc_();
+  if (d?.isEditing && editTextarea) {
+    const s = editTextarea.selectionStart;
+    const e = editTextarea.selectionEnd;
+    if (s !== undefined && e !== undefined && s !== e) {
+      const txt = editTextarea.value.substring(s, e);
+      const line = txt.split(/\r?\n/).find(l => l.trim());
+      if (line) return line.trim();
+    }
+  }
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return '';
   const at = sel.getRangeAt(0).commonAncestorContainer;
@@ -25,16 +39,19 @@ function editorSelection() {
 /* Seed priority: live editor selection, then the query already in an open
    findbar, then the caller's fallback (the last double-clicked word). */
 export function openFind(seed) {
-  if (!doc_()) return;
+  const d = doc_();
+  if (!d) return;
   const sel = editorSelection();
   if (sel) findInput.value = sel;
   else if (findbar.hidden && seed) findInput.value = seed;
   findbar.hidden = false;
   findInput.focus(); findInput.select();
-  if (findInput.value) runFind();
+  if (findInput.value && !d.isEditing) runFind();
 }
 
 export function clearFind() {
+  clearTimeout(findTimer);
+  findSeq++;
   findbar.hidden = true;
   S.find = null;
   $('#find-count').textContent = '0';
@@ -43,22 +60,71 @@ export function clearFind() {
   paint();
 }
 
-export const runFind = debounce(async () => {
+export function isFindCurrent() {
+  const cs = !!findCase?.classList?.contains('on');
+  return !!(S.find && S.find.q === findInput.value && S.find.cs === cs);
+}
+
+export async function executeFind(jumpDelta = 0) {
+  clearTimeout(findTimer);
   const d = doc_(); if (!d) return;
   const q = findInput.value;
-  const cs = findCase.classList.contains('on');
+  const cs = !!findCase?.classList?.contains('on');
+
   // The Markdown preview is searched as rendered text, in the page itself.
   if (previewing(d)) {
     const n = findInPreview(q, cs);
-    S.find = q ? { q, cs, hits: new Array(n).fill(null), byLine: new Set(), active: n ? 0 : -1, preview: true } : null;
-    $('#find-count').textContent = !q ? '0' : n ? '1 / ' + n : 'no results';
+    const target = !n ? -1 : (jumpDelta < 0 ? n - 1 : (jumpDelta > 0 ? (jumpDelta % n) : 0));
+    S.find = q ? { q, cs, hits: new Array(n).fill(null), byLine: new Set(), active: target, preview: true } : null;
+    $('#find-count').textContent = !q ? '0' : n ? (target + 1) + ' / ' + n : 'no results';
     $('#minimap-hits').innerHTML = previewHitOffsets().map(p => '<i style="top:' + p + '%"></i>').join('');
-    if (n) jumpToHit(0);
+    if (n) jumpToHit(target);
     return;
   }
-  if (!q) { S.find = null; $('#find-count').textContent = '0'; $('#minimap-hits').innerHTML = ''; paint(); return; }
+  if (!q) {
+    S.find = null;
+    $('#find-count').textContent = '0';
+    $('#minimap-hits').innerHTML = '';
+    paint();
+    return;
+  }
+
+  if (d.isEditing && editTextarea) {
+    const text = editTextarea.value;
+    const lines = text.split('\n');
+    const needle = cs ? q : q.toLowerCase();
+    const hits = [];
+    let charOffset = 0;
+    for (let li = 0; li < lines.length; li++) {
+      const lineStr = lines[li];
+      const haystack = cs ? lineStr : lineStr.toLowerCase();
+      let col = 0;
+      let n = 0;
+      while ((col = haystack.indexOf(needle, col)) !== -1) {
+        hits.push({
+          line: li + 1,
+          n,
+          start: charOffset + col,
+          end: charOffset + col + q.length,
+        });
+        n++;
+        col += needle.length;
+      }
+      charOffset += lineStr.length + 1;
+    }
+    const n = hits.length;
+    const target = !n ? -1 : (jumpDelta < 0 ? n - 1 : (jumpDelta > 0 ? (jumpDelta % n) : 0));
+    S.find = { q, cs, hits, byLine: new Set(hits.map(h => h.line)), active: target, editing: true };
+    $('#find-count').textContent = n ? (target + 1) + ' / ' + n : 'no results';
+    drawMinimap(hits, lines.length);
+    if (n) jumpToHit(target);
+    return;
+  }
+
+  const seq = ++findSeq;
   let j;
   try { j = await api('/api/search', { q, glob: d.path, case: cs ? 1 : '' }); } catch { return; }
+  if (seq !== findSeq || doc_() !== d || findbar.hidden) return;
   const f = (j.results || []).find(r => r.path === d.path);
   const hits = [];
   if (f) {
@@ -69,18 +135,32 @@ export const runFind = debounce(async () => {
       hits.push({ line: m.line, n });
     }
   }
-  S.find = { q, cs, hits, byLine: new Set(hits.map(h => h.line)), active: hits.length ? 0 : -1 };
-  $('#find-count').textContent = hits.length ? '1 / ' + hits.length : 'no results';
+  const n = hits.length;
+  const target = !n ? -1 : (jumpDelta < 0 ? n - 1 : (jumpDelta > 0 ? (jumpDelta % n) : 0));
+  S.find = { q, cs, hits, byLine: new Set(hits.map(h => h.line)), active: target };
+  $('#find-count').textContent = n ? (target + 1) + ' / ' + n : 'no results';
   drawMinimap(hits, d.total);
-  if (hits.length) jumpToHit(0); else paint();
-}, 140);
+  if (n) jumpToHit(target); else paint();
+}
+
+export function runFind() {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => executeFind(0), 140);
+}
 
 export function drawMinimap(hits, total) {
   const mm = $('#minimap-hits');
   if (!hits.length || !total) { mm.innerHTML = ''; return; }
-  const seen = new Set();
-  mm.innerHTML = hits.filter(h => !seen.has(h.line) && seen.add(h.line))
-    .map(h => '<i style="top:' + ((h.line - 1) / total * 100).toFixed(3) + '%"></i>').join('');
+  const seenBuckets = new Set();
+  const parts = [];
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i];
+    const bucket = Math.round((h.line - 1) / total * 400);
+    if (seenBuckets.has(bucket)) continue;
+    seenBuckets.add(bucket);
+    parts.push('<i style="top:' + ((h.line - 1) / total * 100).toFixed(2) + '%"></i>');
+  }
+  mm.innerHTML = parts.join('');
 }
 
 export function jumpToHit(i) {
@@ -94,36 +174,82 @@ export function jumpToHit(i) {
   }
   const h = S.find.hits[S.find.active];
   d.cur = h.line;
-  const y = (h.line - 1) * LH;
-  if (y < vp.scrollTop + LH * 2 || y > vp.scrollTop + vp.clientHeight - LH * 3) centerLine(h.line);
   $('#find-count').textContent = (S.find.active + 1) + ' / ' + n;
+  if (d.isEditing && editTextarea) {
+    centerEditLine(h.line, h.start, h.end);
+    updateStatus();
+    return;
+  }
+  const lh = getLH();
+  const y = lineTopY(h.line, d);
+  if (y < vp.scrollTop + lh * 2 || y > vp.scrollTop + vp.clientHeight - lh * 3) centerLine(h.line);
   render(); updateStatus();
 }
 
 export function findNextMatch(delta = 1) {
-  if (!S.find || !S.find.hits || !S.find.hits.length) {
-    if (findInput.value) { runFind(); return; }
+  if (!isFindCurrent()) {
+    if (findInput.value) {
+      executeFind(delta < 0 ? -1 : 0);
+      return;
+    }
     return;
   }
   jumpToHit(S.find.active + delta);
 }
 
+function onFindInput() {
+  const d = doc_();
+  if (d?.isEditing) {
+    clearTimeout(findTimer);
+    if (!findInput.value) {
+      S.find = null;
+      $('#find-count').textContent = '0';
+      $('#minimap-hits').innerHTML = '';
+    } else if (S.find && (S.find.q !== findInput.value || S.find.cs !== !!findCase?.classList?.contains('on'))) {
+      S.find = null;
+      $('#find-count').textContent = '—';
+      $('#minimap-hits').innerHTML = '';
+    }
+    return;
+  }
+  runFind();
+}
+
 export function initFind() {
-  findInput.addEventListener('input', runFind);
+  findInput.addEventListener('input', onFindInput);
   findInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); jumpToHit(S.find ? S.find.active + (e.shiftKey ? -1 : 1) : 0); }
-    if (e.key === 'Escape') { clearFind(); vp.focus(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      findNextMatch(e.shiftKey ? -1 : 1);
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      clearFind();
+      const d = doc_();
+      if (d?.isEditing && editTextarea) editTextarea.focus();
+      else vp.focus();
+    }
   });
-  findCase.addEventListener('click', () => { findCase.classList.toggle('on'); runFind(); });
-  $('#find-next').addEventListener('click', () => jumpToHit(S.find ? S.find.active + 1 : 0));
-  $('#find-prev').addEventListener('click', () => jumpToHit(S.find ? S.find.active - 1 : 0));
+  findCase.addEventListener('click', () => {
+    findCase.classList.toggle('on');
+    const d = doc_();
+    if (d?.isEditing) {
+      if (S.find) executeFind(0);
+    } else {
+      runFind();
+    }
+  });
+  $('#find-next').addEventListener('click', () => findNextMatch(1));
+  $('#find-prev').addEventListener('click', () => findNextMatch(-1));
   $('#find-close').addEventListener('click', clearFind);
   $('#minimap-hits').addEventListener('click', e => {
     const r = $('#minimap-hits').getBoundingClientRect();
     const d = doc_(); if (!d || !r.height || !d.total) return;
     if (previewing(d)) { scrollPreviewTo((e.clientY - r.top) / r.height); return; }
     centerLine(Math.round((e.clientY - r.top) / r.height * d.total));
-    render();
+    if (!d.isEditing) render();
   });
   on('tab:activated', clearFind);
 }

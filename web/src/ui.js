@@ -12,23 +12,34 @@ let toastLeaveTimer = 0;
 
 export function showToast(accentText, text, duration = 2200) {
   if (!toastEl) return;
+  if (typeof text === 'number') {
+    duration = text;
+    text = accentText;
+    accentText = '';
+  } else if (text === undefined) {
+    text = accentText;
+    accentText = '';
+  }
+  const safeAccent = String(accentText ?? '');
+  const safeText = String(text ?? '');
+
   clearTimeout(toastTimer);
   clearTimeout(toastLeaveTimer);
 
   toastEl.classList.remove('toast-hide');
 
   let iconHtml = '';
-  if (accentText) {
-    if (accentText === '✓') {
+  if (safeAccent) {
+    if (safeAccent === '✓') {
       iconHtml = '<span class="toast-icon toast-icon-ok"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6"/></svg></span>';
-    } else if (accentText === '!') {
+    } else if (safeAccent === '!') {
       iconHtml = '<span class="toast-icon toast-icon-warn"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="8" y1="4" x2="8" y2="9"/><circle cx="8" cy="12.5" r="0.6" fill="currentColor"/></svg></span>';
     } else {
-      iconHtml = '<span class="toast-chip">' + esc(accentText) + '</span>';
+      iconHtml = '<span class="toast-chip">' + esc(safeAccent) + '</span>';
     }
   }
 
-  toastEl.innerHTML = iconHtml + '<span class="toast-msg">' + esc(text) + '</span>';
+  toastEl.innerHTML = iconHtml + '<span class="toast-msg">' + esc(safeText) + '</span>';
   toastEl.hidden = false;
 
   toastTimer = setTimeout(() => {

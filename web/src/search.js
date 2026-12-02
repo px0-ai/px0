@@ -88,7 +88,7 @@ export function displayPath(p) {
 
 export function initSearch() {
   if (!resultsEl) return;
-  resultsEl.addEventListener('click', e => {
+  resultsEl.addEventListener('click', async e => {
     const t = e.target.closest('[data-toggle]');
     if (t) {
       const g = resultsEl.querySelector('[data-group="' + CSS.escape(t.dataset.toggle) + '"]');
@@ -103,7 +103,7 @@ export function initSearch() {
     if (r) {
       $$('.rline.sel', resultsEl).forEach(x => x.classList.remove('sel'));
       r.classList.add('sel');
-      openFile(r.dataset.p, { line: +r.dataset.n });
+      await openFile(r.dataset.p, { line: +r.dataset.n });
       const q = $('#q')?.value;
       if (q) flashFind(q);
     }
@@ -112,7 +112,7 @@ export function initSearch() {
   $('#q')?.addEventListener('input', runSearch);
   $('#glob')?.addEventListener('input', runSearch);
   $('#exclude')?.addEventListener('input', runSearch);
-  $$('.opt').forEach(b => b.addEventListener('click', () => { b.classList.toggle('on'); runSearch(); }));
+  $$('#pane-right-search .opt').forEach(b => b.addEventListener('click', () => { b.classList.toggle('on'); runSearch(); }));
   $('#q')?.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); const f = $('.rline', resultsEl); if (f) f.click(); }
   });

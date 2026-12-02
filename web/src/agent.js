@@ -79,7 +79,7 @@ export function applyAgentMeta() {
   }
   for (const picker of extraPickers) updateSessionMeta(picker);
   syncBatchMeta();
-  syncGitPanelMeta();
+  syncGitPanelHarnessMeta();
 }
 
 function updateSessionMeta(session) {
@@ -197,7 +197,7 @@ function syncBatchMeta() {
 // Harness/model pickers for the sidebar git panel's "Generate" commit
 // message action -- same global selection as every other harness picker,
 // just a second view onto it (see syncBatchMeta above).
-function syncGitPanelMeta() {
+function syncGitPanelHarnessMeta() {
   if (!gitHarness || !gitModel) return;
   const ready = installed();
   const currentHarness = chosen();
@@ -744,6 +744,8 @@ async function tick(session) {
       refreshStatusNote();
       return;
     }
+    session.jobId = null;
+    session.elapsed = '';
     setBusy(session, false);
     resetHint(session);
     syncBatchBar();
@@ -879,6 +881,10 @@ async function tickBatch(targets) {
       refreshStatusNote();
       return;
     }
+    batchJobId = null;
+    batchThreadId = '';
+    batchElapsed = '';
+    activeBatchTargets = null;
     setBatchBusy(false);
     for (const t of targets) {
       setBusy(t.session, false);
@@ -1003,10 +1009,13 @@ function refreshStatusNote() {
 }
 
 async function finish(session, j) {
+  session.jobId = null;
+  session.elapsed = '';
   const editTarget = session.target;
   if (j.error) {
     setBusy(session, false);
     resetHint(session);
+    syncBatchBar();
     showErr(session, (j.harness || 'agent') + ': ' + j.error, [
       ['stderr', (j.stderr || '').trim()],
       ['stdout', (j.stdout || j.log || '').trim()],

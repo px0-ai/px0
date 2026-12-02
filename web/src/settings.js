@@ -290,6 +290,14 @@ const BUILTIN_SCHEMA = [
     category: "Server",
     type: "string",
     default: "/"
+  },
+  {
+    key: "tips.enabled",
+    title: "Show Tips in Interface",
+    description: "Controls whether px0 periodically shows helpful tips and tricks in the interface.",
+    category: "General",
+    type: "boolean",
+    default: true
   }
 ];
 
@@ -414,9 +422,7 @@ export function applySettingLive(key, val) {
       break;
     }
     case 'workbench.colorTheme': {
-      const storedTheme = localStorage.getItem('px0.theme');
-      const nextTheme = chooseThemePreference(storedTheme, val, DEFAULT_THEME);
-      if (nextTheme) setTheme(nextTheme, false);
+      setTheme(val || DEFAULT_THEME, true);
       break;
     }
     case 'diffEditor.renderSideBySide': {
@@ -452,8 +458,20 @@ export function applySettingLive(key, val) {
 
 export function applyAllSettingsLive() {
   if (!S.settings) return;
+  let needTypography = false;
   for (const [k, v] of Object.entries(S.settings)) {
+    if (k === 'editor.fontSize' || k === 'editor.fontFamily' || k === 'editor.lineHeight' || k === 'editor.tabSize') {
+      needTypography = true;
+      continue;
+    }
     applySettingLive(k, v);
+  }
+  if (needTypography) {
+    const fs = parseFloat(S.settings['editor.fontSize']) || 13.5;
+    const ff = S.settings['editor.fontFamily'] || '';
+    const lh = parseFloat(S.settings['editor.lineHeight']) || 21.0;
+    const ts = parseInt(S.settings['editor.tabSize'], 10) || 4;
+    applyEditorTypography(fs, ff, lh, ts);
   }
 }
 
@@ -744,6 +762,9 @@ function renderSettingsList() {
 
     const cardClass = `settings-card${modClass}${type === 'textarea' ? ' settings-card-textarea' : ''}`;
 
+    const isSecret = !!(item.secret || item.Secret);
+    const currentDisplay = isSecret ? (val ? '••••••••' : '(not set)') : String(val);
+
     return `
       <div class="${cardClass}" data-setting="${esc(key)}">
         <div class="settings-card-left">
@@ -757,7 +778,7 @@ function renderSettingsList() {
           ${aptValuesHtml}
           ${extraAction}
           <div class="settings-card-meta">
-            ${(type !== 'textarea' && key !== 'git.commitMessageInstruction') ? `<span class="settings-tag tag-current">Current: <b>${esc(String(val))}</b></span>` : ''}
+            ${(type !== 'textarea' && key !== 'git.commitMessageInstruction') ? `<span class="settings-tag tag-current">Current: <b>${esc(currentDisplay)}</b></span>` : ''}
             <span class="settings-tag tag-default">Default: <code>${esc(String(def))}</code></span>
             ${modified ? `<span class="settings-tag tag-modified">Modified</span>` : ''}
             ${resetBtn}

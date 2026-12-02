@@ -9,6 +9,7 @@ import { clearLink, hovercard } from './hover.js';
 import { openFind, clearFind, findbar, findNextMatch } from './find.js';
 import { gotoDefinition, findReferences } from './lsp.js';
 import { showRightInspector, hideRightInspector } from './inspector.js';
+import { hideThreadsSidebar } from './thread.js';
 import { overlay, openPalette, closePalette } from './palette.js';
 import { moveCursor, moveCol, moveWord, caretToEdge } from './cursor.js';
 import { showCalls } from './calls.js';
@@ -17,12 +18,14 @@ import { SEL_KEYS, runSelectionAction, selectAll, clearSelectAll, copySelectAll,
 import { cycleTheme } from './theme.js';
 import { previewing, togglePreview, previewKey, selectPreview } from './markdown.js';
 import { exitMermaidFullscreen } from './mermaid.js';
-import { toggleDiff } from './diff.js';
+import { toggleDiff, stepDiffHunk, stepChangedFile } from './diff.js';
 import { openSettings, closeSettings, isSettingsOpen } from './settings.js';
 import { handleVimKeyDown, isVimEnabled, getVimMode, showVimHelp, closeVimHelp } from './vim.js';
 import { handleImageKey } from './imageview.js';
 import { submitBatch } from './agent.js';
 import { reindexWorkspace } from './panels.js';
+import { enterEditMode, exitEditMode, saveActiveFile, editTextarea } from './editview.js';
+import { navigateToTips } from './tips.js';
 
 /* Each entry lists alternative combos, written as for keyLabel in state.js so
    they show as ⌘/⌥/⇧ on a Mac and Ctrl/Alt/Shift elsewhere. Browsers keep
@@ -32,7 +35,9 @@ export const SHORTCUTS = [
   [['Mod+K'], 'Quick search / palette'], [['Mod+P'], 'Go to file'],
   [['Mod+Shift+P'], 'Command palette'], [['Mod+Shift+O'], 'Go to symbol'],
   [['Mod+Shift+F'], 'Search in files'], [['Mod+Shift+R'], 'Refresh workspace'], [['Mod+F'], 'Find in file'],
+  [['Mod+E'], 'Toggle edit mode'], [['Mod+S'], 'Save file (in edit mode)'],
   [['Mod+G'], 'Go to line'], [['Mod+D'], 'Toggle diff view (git)'], [['Alt+Z'], 'Toggle word wrap'],
+  [['[c', ']c'], 'Previous / next diff hunk'], [['[f', ']f'], 'Previous / next changed file'],
   [['Alt+M'], 'Toggle Markdown / table preview'],
   [['Enter', 'Shift+Enter'], 'Next / previous match'],
   [['F12', 'Mod+Click'], 'Go to definition'], [['Shift+F12'], 'Find all references'],
@@ -57,7 +62,10 @@ export function showHelp() {
   const h = $('#helpsheet');
   const ver = S.meta?.version ? ` <span class="help-version">v${esc(S.meta.version)}</span>` : '';
   h.innerHTML = '<div class="help-card"><div class="help-header"><h2>Keyboard Shortcuts</h2>' + ver +
-    '<button id="btn-switch-to-vim-help" class="settings-btn-link" style="margin-left:auto;font-size:12px;cursor:pointer;" title="View Vim Keybindings">View Vim Keybindings</button></div><dl class="help-grid">' +
+    '<div style="margin-left:auto;display:flex;gap:12px;align-items:center;">' +
+    '<button id="btn-switch-to-tips" class="settings-btn-link" style="font-size:12px;cursor:pointer;" title="View Tips & Tricks">💡 Tips & Tricks</button>' +
+    '<button id="btn-switch-to-vim-help" class="settings-btn-link" style="font-size:12px;cursor:pointer;" title="View Vim Keybindings">View Vim Keybindings</button>' +
+    '</div></div><dl class="help-grid">' +
     SHORTCUTS.map(([combos, v]) => {
       const comboList = Array.isArray(combos) ? combos : [combos];
       return '<dt>' + comboList.map(keyCaps).filter(Boolean).join('<span class="key-or">/</span>') + '</dt>' +
@@ -69,6 +77,11 @@ export function showHelp() {
     h.hidden = true;
     showVimHelp();
   });
+  h.querySelector('#btn-switch-to-tips')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    h.hidden = true;
+    navigateToTips();
+  });
 }
 
 export const inField = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
@@ -76,7 +89,7 @@ export const inField = el => el && (el.tagName === 'INPUT' || el.tagName === 'TE
 export function initShortcuts() {
   $('#btn-theme')?.addEventListener('click', cycleTheme);
   $('#btn-settings')?.addEventListener('click', () => openSettings('ui'));
-  $('#btn-help')?.addEventListener('click', showHelp);
+  $('#btn-help')?.addEventListener('click', () => navigateToTips());
   $('#st-ver')?.addEventListener('click', showHelp);
   $('#helpsheet').addEventListener('click', () => { $('#helpsheet').hidden = true; });
 
@@ -111,8 +124,14 @@ export function initShortcuts() {
       if (!overlay.hidden) { closePalette(); return; }
       if (!$('#helpsheet').hidden) { $('#helpsheet').hidden = true; return; }
       if (!hovercard.hidden) { clearLink(); return; }
-      if (!findbar.hidden) { clearFind(); return; }
+      if (!findbar.hidden) {
+        clearFind();
+        const d = doc_();
+        if (d?.isEditing && editTextarea) editTextarea.focus();
+        return;
+      }
       if (S.selAll) { clearSelectAll(); return; }
+      if (!document.body.classList.contains('threads-hidden')) { hideThreadsSidebar(); return; }
       if (!document.body.classList.contains('right-hidden')) { hideRightInspector(); return; }
       if (S.occ) { S.occ = null; paint(); return; }
       if (inField(document.activeElement)) /** @type {HTMLElement} */ (document.activeElement).blur();
@@ -146,6 +165,20 @@ export function initShortcuts() {
     if (mod && !e.shiftKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); openPalette('file'); return; }
     if (mod && (e.key === 'g' || e.key === 'G')) { e.preventDefault(); openPalette('line'); return; }
     if (mod && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); openFind(S.lastWord); return; }
+    if (mod && (e.key === 's' || e.key === 'S')) {
+      e.preventDefault();
+      saveActiveFile();
+      return;
+    }
+    if (mod && !e.shiftKey && (e.key === 'e' || e.key === 'E')) {
+      const d = doc_();
+      if (d && !d.isImage && !d.deleted && !d.diffRef) {
+        e.preventDefault();
+        if (d.isEditing) exitEditMode();
+        else enterEditMode();
+        return;
+      }
+    }
     if (mod && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); document.body.classList.toggle('side-hidden'); layout(); render(); return; }
     // Diff view of the open file (git only; fails quiet when git is off).
     if (mod && !e.shiftKey && (e.key === 'd' || e.key === 'D')) { if (S.meta?.git) { e.preventDefault(); toggleDiff(); } return; }
@@ -201,6 +234,31 @@ export function initShortcuts() {
     }
 
     if (inField(document.activeElement)) return;
+
+    // [c / ]c (prev/next diff hunk) and [f / ]f (prev/next changed file) chords
+    if (!mod && !e.altKey && !e.shiftKey) {
+      if (e.key === '[' || e.key === ']') {
+        S._bracketPrefix = e.key;
+        S._bracketTime = performance.now();
+        return;
+      }
+      if (S._bracketPrefix && performance.now() - (S._bracketTime || 0) < 900) {
+        const dir = S._bracketPrefix === ']' ? 1 : -1;
+        S._bracketPrefix = '';
+        if (e.key === 'c') {
+          e.preventDefault();
+          stepDiffHunk(dir);
+          return;
+        }
+        if (e.key === 'f') {
+          e.preventDefault();
+          stepChangedFile(dir);
+          return;
+        }
+      } else {
+        S._bracketPrefix = '';
+      }
+    }
 
     // Select all takes the open file only, never the sidebar or status bar around it.
     const plainMod = mod && !e.shiftKey && !e.altKey;
