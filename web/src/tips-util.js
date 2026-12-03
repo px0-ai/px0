@@ -6,6 +6,7 @@ export const TIPS_STORAGE_KEY_CACHE = 'px0.tips.cache';
 export const TIPS_STORAGE_KEY_INDEX = 'px0.tips.lastIndex';
 
 export const DEFAULT_TIPS = [
+  { id: "reveal-active-file", title: "Reveal the Active File", category: "Navigation", tag: "Explorer", content: "Click the target icon in the Explorer header to find the open file in the project tree." },
   {
     id: "file-navigation",
     title: "Quick File Navigation",

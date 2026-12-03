@@ -1,5 +1,5 @@
 // web/src/tree.js
-import { $, $$, esc, api, apiPost, apiPostJson, S } from './state.js';
+import { $, $$, esc, api, apiPost, apiPostJson, S, doc_ } from './state.js';
 import { openFile } from './tabs.js';
 import { syncDiffView, focusDiffScope, isFileViewed } from './diff.js';
 import { showToast, copyToClipboard } from './ui.js';
@@ -246,21 +246,22 @@ export async function revealDir(dir) {
     const p = parts.slice(0, i + 1).join('/');
     const row = treeEl.querySelector('[data-dir="' + CSS.escape(p) + '"]');
     if (!row) break;
-    if (!row.classList.contains('open')) {
-      row.classList.add('open');
-      const kids = treeEl.querySelector('[data-kids="' + CSS.escape(p) + '"]');
-      if (kids) {
-        kids.classList.add('open');
-        openDirs.add(p);
-        const loaded = await drawTree(p, kids, p.split('/').length, isCurrent);
-        if (!isCurrent()) return;
-        if (loaded) kids.dataset.loaded = '1';
-        else {
-          row.classList.remove('open');
-          kids.classList.remove('open');
-          openDirs.delete(p);
-          break;
-        }
+    const kids = treeEl.querySelector('[data-kids="' + CSS.escape(p) + '"]');
+    if (!kids) break;
+    row.classList.add('open');
+    kids.classList.add('open');
+    openDirs.add(p);
+    // An earlier expansion can be cancelled after marking the folder open but
+    // before its children arrive. An open row alone does not mean it is loaded.
+    if (!kids.dataset.loaded) {
+      const loaded = await drawTree(p, kids, p.split('/').length, isCurrent);
+      if (!isCurrent()) return;
+      if (loaded) kids.dataset.loaded = '1';
+      else {
+        row.classList.remove('open');
+        kids.classList.remove('open');
+        openDirs.delete(p);
+        break;
       }
     }
   }
@@ -269,17 +270,20 @@ export async function revealDir(dir) {
   if (last) last.scrollIntoView({ block: 'center' });
 }
 
-export async function revealFile(path) {
-  if (!path) return;
+export async function revealFile(path, isCurrent = () => true) {
+  if (!path) return false;
   path = path.replace(/^\/+/, '');
   const idx = path.lastIndexOf('/');
   if (idx > 0) await revealDir(path.slice(0, idx));
+  if (!isCurrent()) return false;
   const row = treeEl.querySelector('[data-file="' + CSS.escape(path) + '"]');
   if (row) {
     $$('.tr.sel', treeEl).forEach(x => x.classList.remove('sel'));
     row.classList.add('sel');
     row.scrollIntoView({ block: 'center' });
+    return true;
   }
+  return false;
 }
 
 export async function expandDirtyDirs(container = treeEl, version = expansionVersion, seen = new Set()) {
@@ -608,6 +612,16 @@ export function initTree() {
     addEventListener('blur', closeTreeMenu);
     document.addEventListener('scroll', closeTreeMenu, true);
   }
+
+  $('#btn-reveal-file')?.addEventListener('click', async () => {
+    const d = doc_();
+    if (!d?.path) { showToast('!', 'Open a file to reveal it in Explorer'); return; }
+    // The active file may be hidden by the changed-only filter.
+    await setSidebarMode('files');
+    if (doc_() !== d) return;
+    const found = await revealFile(d.path, () => doc_() === d);
+    if (!found && doc_() === d) showToast('!', 'File is not in the workspace tree');
+  });
 
   $('#btn-collapse-tree')?.addEventListener('click', () => {
     collapseAllDirs();
