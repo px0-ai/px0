@@ -109,6 +109,7 @@ type SearchOpts struct {
 	Case      bool   // Case-sensitive search (if false, uses fast ASCII case folding)
 	Word      bool   // Match whole words only (\b...\b)
 	Glob      string // Optional glob or path filter (e.g. "*.go" or "src/")
+	Exclude   string // Optional comma- or newline-separated globs to skip (e.g. "vendor/**, *.min.js")
 	MaxFiles  int    // Maximum number of files to return hits from (defaults to 200)
 	MaxPerFil int    // Maximum number of matches per file (defaults to 50)
 	// classifyDefs marks hits whose line looks like a declaration of Query.
@@ -123,7 +124,8 @@ type searcher struct {
 	opts      SearchOpts
 	re        *regexp.Regexp            // nil for the literal fast path
 	lit       []byte                    // literal needle (or prefilter), already case-folded if needed
-	glob      *ignore.Rule              // path filter, nil when every file is in scope
+	glob      *ignore.Rule              // include filter, nil when every file is in scope
+	exclude   []ignore.Rule             // exclusion filters, checked before file I/O
 	defRes    map[string]*regexp.Regexp // legacy precompiled map (if set)
 	defQueryQ string                    // quoted identifier for lazy per-family decl regex compilation
 	defMu     sync.Mutex
@@ -138,6 +140,11 @@ func newSearcher(o SearchOpts) (*searcher, error) {
 		// "server.go" or "web/app.js" is answered without one at all.
 		if r, ok := ignore.CompilePattern(o.Glob); ok {
 			s.glob = &r
+		}
+	}
+	for _, pattern := range strings.FieldsFunc(o.Exclude, func(r rune) bool { return r == ',' || r == '\n' }) {
+		if r, ok := ignore.CompilePattern(strings.TrimSpace(pattern)); ok {
+			s.exclude = append(s.exclude, r)
 		}
 	}
 	if o.Regex || o.Word {
@@ -178,6 +185,15 @@ func newSearcher(o SearchOpts) (*searcher, error) {
 		s.defByFam = make(map[string]*regexp.Regexp, 4)
 	}
 	return s, nil
+}
+
+func (s *searcher) excluded(path string) bool {
+	for i := range s.exclude {
+		if s.exclude[i].Hit(path, false) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *searcher) defRegexForExt(ext string) *regexp.Regexp {
@@ -495,6 +511,9 @@ func SearchContext(ctx context.Context, ix *Index, o SearchOpts) ([]FileMatches,
 					continue
 				}
 				if s.glob != nil && !s.glob.Hit(f.Path, false) {
+					continue
+				}
+				if s.excluded(f.Path) {
 					continue
 				}
 				if int(atomic.LoadInt32(&hit)) >= o.MaxFiles {
