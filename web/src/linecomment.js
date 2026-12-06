@@ -58,7 +58,7 @@ function handleLineBtnClick(btn, sel) {
   const row = btn.closest('.row');
   if (row) {
     line = +row.dataset.l || 1;
-    text = (d.lines && d.lines[line - 1]) || '';
+    text = commentLineToText((d.lines && d.lines[line - 1]) || '');
   } else if (diffRow) {
     line = diffRow.classList.contains('diff-side-left')
       ? +(diffRow.dataset.oldL || diffRow.dataset.at || diffRow.dataset.l || 1)
@@ -67,6 +67,14 @@ function handleLineBtnClick(btn, sel) {
   }
 
   openLineMenu({ path: d.path, l1: line, l2: line, text }, at.right + 4, at.top);
+}
+
+function commentLineToText(body) {
+  if (!body) return '';
+  if (!body.includes('<') && !body.includes('&')) return body;
+  const el = document.createElement('div');
+  el.innerHTML = body;
+  return el.textContent || '';
 }
 
 // Mirrors selbar.js's diffSelection() for a single row instead of a range: a

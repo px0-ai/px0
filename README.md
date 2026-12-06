@@ -6,7 +6,7 @@
 
 ---
 
-px0 is an IDE built for reviewing AI-generated code, optimized for speed. It turns your browser into a zero-latency console with native Git and GitHub integrations, instant search across massive codebases, and seamless handoff to local AI coding harnesses.
+px0 is a review workbench and speed-first IDE built for AI-generated code. It turns your browser into a zero-latency console with native Git and GitHub integrations, instant search across massive codebases, in-place quick fixes, and seamless handoff to local AI coding harnesses.
 
 As AI agents author more code directly from the terminal, engineering productivity is no longer constrained by how fast you type - it is constrained by how fast you can review, navigate, and verify changes. px0 replaces heavy, multi-gigabyte editing suites with an instant, distraction-free environment built specifically for this review loop.
 
@@ -19,13 +19,15 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 
 ## Features
 
-- GitHub PR reviews & Git panel: Review pull requests directly (`px0 <pr-url>`), inspect scoped merge-base diffs, draft inline review comments, expand recent commits to browse what each one changed, and stage, commit, or push from the browser. `px0 -diff <ref>` reviews a local branch against the merge base it shares with `HEAD`.
+- Review workbench: Run `px0` with no arguments to open a unified launchpad on a single port, browse projects, and keep unsubmitted review drafts across sessions.
+- Pull request reviews & Git control: Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs directly (`px0 <pr-url>`), inspect scoped merge-base diffs, draft inline comments, 1-click agentic rebase for conflict resolution, squash and merge, browse commit diffs, and stage, commit, or push from the browser. `px0 -diff <ref>` reviews a local branch against the merge base it shares with `HEAD`.
+- Multi-turn agent threads: Anchor conversations to code ranges (`Alt+T`), stream live tool execution over Server-Sent Events, queue batch inline edits across files (`Alt+E`), and dispatch to Claude Code, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose.
 - Unpushed commit review: Read the commits your branch is ahead of its tracking branch by, one file diff at a time, before you push them.
-- AI coding harness integration: Dispatch edits directly to Claude Code, Gemini CLI, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose with live reloading.
-- Fast navigation: Fuzzy file search, symbol outline, and workspace regex search in milliseconds.
-- Remote-first: Run on any remote server, VM, or container and browse locally without SSH key setups or remote daemons.
-- Virtual rendering: Opens 400,000-line files smoothly by mounting only visible rows; frees memory back to the OS after 15 seconds of inactivity.
-- Rich code viewer: 14 built-in themes, rendered Markdown with Mermaid diagrams, CSV/TSV table view, image inspector, and optional zero-config LSP for Go-to-Definition and hover.
+- In-place quick edits: Edit and save a file in the browser (`Cmd/Ctrl+E`, `Cmd/Ctrl+S`) with unsaved-change protection when an agent prompt is overkill.
+- Fast navigation: Fuzzy file search (`Cmd/Ctrl+P`), symbol outline (`Cmd/Ctrl+Shift+O`), and workspace regex search (`Cmd/Ctrl+Shift+F`) in milliseconds.
+- Remote-first: Spin up on any remote server, VM, or container in `< 1 ms` (`-host 0.0.0.0`) with sandboxed traversal guards and origin verification—no SSH keys, tunnels, or remote daemons required.
+- Virtual rendering: Opens 400,000-line files smoothly by mounting only visible rows (~60 DOM rows); frees memory back to the OS after 15 seconds of inactivity.
+- Rich code viewer: 14 built-in themes, rendered Markdown with Mermaid diagrams, CSV/TSV table view, image inspector, and optional zero-config LSP.
 
 ## Installation
 
@@ -53,15 +55,22 @@ px0 --update
 ## Usage
 
 ```bash
-# Inspect current directory
+# Open the review workbench: pick any directory or paste a PR URL
 px0
+
+# Inspect current directory
+px0 .
 
 # Inspect a specific directory or file
 px0 ~/workspace/project
 px0 main.go:42
 
-# Review a GitHub pull request
+# Review a pull request: GitHub, GitLab, Gitea/Forgejo/Codeberg, or Bitbucket Cloud
+# (first time? see docs/features/pr-review-getting-started.md)
 px0 https://github.com/owner/repo/pull/123
+px0 https://gitlab.com/group/project/-/merge_requests/45
+px0 https://codeberg.org/owner/repo/pulls/7
+px0 https://bitbucket.org/workspace/repo/pull-requests/9
 
 # Review a local branch against the merge base it shares with main
 px0 -diff main
@@ -83,13 +92,20 @@ listener:
   network:    http://192.168.1.42:7777
 ```
 
+With no target, px0 serves the [review workbench](docs/features/workbench.md)
+instead, which runs each directory or PR you open as its own px0 under
+`/w/<id>/` on the same port. Its list of what you opened is saved in
+`$XDG_STATE_HOME/px0/workbench.json` (or `~/.px0/workbench.json`).
+
 Open the address that is reachable from your local machine. The list can
 include LAN, VPN, and container-network addresses, depending on the remote
 host's interfaces.
 
 Access securely over Tailscale, WireGuard, reverse proxy, or Cloudflare Tunnel
-with zero remote setup overhead and strict read-only sandboxing
-(path traversal protection & DNS rebinding checks).
+with zero remote setup overhead and workspace-confined file access
+(path traversal protection & DNS rebinding checks). Anyone who can reach the
+address can also edit files in that workspace, so expose it only over trusted networks.
+The workbench goes further: anyone who can reach it can browse and open any directory px0 can read.
 
 ## Development
 
@@ -128,18 +144,10 @@ make build
 ## Documentation
 
 - [Docs](https://px0.ai/docs)
-- [Benchmarks](https://px0.ai/#bench)
+- [Benchmarks](https://px0.ai/benchmarks)
 - [Blog](https://px0.ai/blog)
 - [Changelog](https://px0.ai/changelog)
 - [Partners](https://px0.ai/design-partners)
-
-## Design Partners
-
-When AI coding agents generate large diffs across repositories every day, code authoring is no longer the bottleneck. Verification and review are.
-
-We are looking for engineering teams (10+ engineers or teams running active agent workflows) as design partners. Partners receive direct Slack Connect access to the core team, rapid turnaround on custom harness integrations, and direct input on the roadmap.
-
-Learn more on the [Design Partners page](https://px0.ai/design-partners).
 
 ## License
 

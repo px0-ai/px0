@@ -2,6 +2,7 @@ import { $, S, doc_, api, apiPost, esc, withKeys } from './state.js';
 import { previewing, previewKind } from './markdown.js';
 import { layoutPref } from './diff.js';
 import { copyToClipboard, showToast } from './ui.js';
+import { fmtBytes, showMetrics, initMetricsMenu, closeMetricsMenu } from './metricsview.js';
 
 export function updateStatus() {
   const d = doc_();
@@ -17,7 +18,8 @@ export function updateStatus() {
   }
 
   // Markdown and CSV/TSV tabs share the preview switch; only its label differs.
-  const kind = previewKind(d), isMd = !!kind, shown = previewing(d);
+  // Hidden while editing: the editor is the source, and the switch has nothing to show.
+  const kind = d && d.isEditing ? '' : previewKind(d), isMd = !!kind, shown = previewing(d);
   const label = kind === 'table' ? 'Table' : 'Preview';
   const mdBtn = $('[data-action="md-preview"]');
   if (mdBtn) {
@@ -33,11 +35,8 @@ export function updateStatus() {
     if (pb && isMd) pb.textContent = label;
     document.body.classList.toggle('md-tab', isMd);
     for (const b of sw.children) {
-
       if (b.dataset.md) b.classList.toggle('on', isMd && (b.dataset.md === 'preview') === shown);
     }
-    const copyMdBtn = $('#btn-copy-md');
-    if (copyMdBtn) copyMdBtn.hidden = !isMd || kind !== 'markdown';
   }
 
 
@@ -97,11 +96,6 @@ export function setStatusNote(msg, timeoutMs = 0) {
   }
 }
 
-export function fmtBytes(n) {
-  if (n < 1024) return n + ' B';
-  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
-  return (n / 1048576).toFixed(1) + ' MB';
-}
 
 export function setLspState(j) {
   if (!j || !j.state) return;
@@ -381,7 +375,15 @@ export function initLspMenu() {
 
       const name = btn.dataset.name;
       const act = btn.dataset.act;
-      if (!name || !act) return;
+      if (!act) return;
+
+      if (act === 'copy') {
+        const cmd = btn.dataset.cmd;
+        if (cmd) copyToClipboard(cmd, `Copied ${cmd}`, btn);
+        return;
+      }
+
+      if (!name) return;
 
       btn.disabled = true;
       try {
@@ -414,9 +416,6 @@ export function initLspMenu() {
             showToast('!', err.message || 'Install failed');
             await refreshLspMenu();
           }
-        } else if (act === 'copy') {
-          const cmd = btn.dataset.cmd;
-          if (cmd) copyToClipboard(cmd, `Copied ${cmd}`, btn);
         }
       } catch {}
     });
@@ -434,74 +433,9 @@ export function initLspMenu() {
   });
 }
 
-const metricsMenuEl = $('#metrics-menu');
-let lastMetrics = null;
-
-function renderMetricsMenu(m) {
-  if (!metricsMenuEl || !m) return;
-  const lspRow = m.lspEnabled ? `
-      <div class="metrics-row">
-        <span class="metrics-label">Language Servers (RSS)</span>
-        <span class="metrics-val">${fmtBytes(m.lspMemBytes || 0)}</span>
-      </div>` : '';
-  metricsMenuEl.innerHTML = `
-    <div class="metrics-title">
-      <span>Process Metrics</span>
-      <span class="toast-chip">px0</span>
-    </div>
-    <div class="metrics-grid">
-      <div class="metrics-row">
-        <span class="metrics-label">Resident RAM (RSS)</span>
-        <span class="metrics-val">${fmtBytes(m.rssBytes || 0)}</span>
-      </div>
-      <div class="metrics-row">
-        <span class="metrics-label">CPU Usage</span>
-        <span class="metrics-val">${(m.cpuUsage != null ? m.cpuUsage : 0).toFixed(1)}%</span>
-      </div>
-      <div class="metrics-row">
-        <span class="metrics-label">Active Goroutines</span>
-        <span class="metrics-val">${m.goroutines || 0}</span>
-      </div>${lspRow}
-    </div>
-  `;
-}
-
-export function closeMetricsMenu() {
-  if (metricsMenuEl) metricsMenuEl.hidden = true;
-}
-
-function placeMetricsMenu() {
-  const contEl = $('#st-metrics');
-  if (!contEl || !metricsMenuEl) return;
-  const r = contEl.getBoundingClientRect();
-  metricsMenuEl.style.bottom = (innerHeight - r.top + 6) + 'px';
-  metricsMenuEl.style.right = Math.max(8, innerWidth - r.right) + 'px';
-  metricsMenuEl.style.left = 'auto';
-}
-
-export function toggleMetricsMenu() {
-  if (!metricsMenuEl) return;
-  if (!metricsMenuEl.hidden) {
-    closeMetricsMenu();
-    return;
-  }
-  if (lastMetrics) renderMetricsMenu(lastMetrics);
-  metricsMenuEl.hidden = false;
-  placeMetricsMenu();
-  refreshMetrics();
-}
-
 export function updateMetricsDisplay(m) {
   if (!m) return;
-  lastMetrics = m;
-  const cpuEl = $('#st-cpu');
-  const ramEl = $('#st-ram');
-  if (cpuEl) cpuEl.textContent = `${(m.cpuUsage != null ? m.cpuUsage : 0).toFixed(1)}%`;
-  if (ramEl) ramEl.textContent = fmtBytes(m.rssBytes || 0);
-  const lspWrap = $('#st-lspmem-wrap');
-  const lspEl = $('#st-lspmem');
-  if (lspWrap) lspWrap.hidden = !m.lspEnabled;
-  if (lspEl && m.lspEnabled) lspEl.textContent = fmtBytes(m.lspMemBytes || 0);
+  showMetrics(m);
   if (m.lspEnabled !== undefined) {
     if (m.lspMemBytes > 0) {
       S.lsp.anyRunning = true;
@@ -509,10 +443,6 @@ export function updateMetricsDisplay(m) {
       S.lsp.anyRunning = false;
     }
     drawLspStatus();
-  }
-  if (metricsMenuEl && !metricsMenuEl.hidden) {
-    renderMetricsMenu(m);
-    placeMetricsMenu();
   }
 }
 
@@ -524,26 +454,7 @@ export async function refreshMetrics() {
 }
 
 export function initMetrics() {
-  const contEl = $('#st-metrics');
-  if (contEl) {
-    contEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleMetricsMenu();
-    });
-    contEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        toggleMetricsMenu();
-      }
-    });
-  }
-  addEventListener('click', (e) => {
-    const target = /** @type {HTMLElement|null} */ (e.target);
-    if (!target?.closest('#metrics-menu, #st-metrics')) closeMetricsMenu();
-  });
-  addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeMetricsMenu();
-  });
+  initMetricsMenu(refreshMetrics);
 }
 
 /* The status bar stays on one line. When its contents outgrow the width, it
@@ -554,11 +465,16 @@ const FIT_STEPS = 6, FIT_SLACK = 16;
 const statusEl = $('#status');
 const growEl = $('.grow', statusEl);
 let fitLevel = 0;
+let appliedFit = -1;
+let fitRAF = 0;
 
 /* Apply fit level n and return the room left: the .grow spacer's width, or the
    overflow as a negative number. */
 function applyFit(n) {
-  for (let i = 1; i <= FIT_STEPS; i++) statusEl.classList.toggle('fit-' + i, i <= n);
+  if (n !== appliedFit) {
+    for (let i = 1; i <= FIT_STEPS; i++) statusEl.classList.toggle('fit-' + i, i <= n);
+    appliedFit = n;
+  }
   return growEl.offsetWidth - (statusEl.scrollWidth - statusEl.clientWidth);
 }
 
@@ -573,11 +489,19 @@ export function fitStatus() {
   }
 }
 
+function scheduleFitStatus() {
+  if (fitRAF) return;
+  fitRAF = requestAnimationFrame(() => {
+    fitRAF = 0;
+    fitStatus();
+  });
+}
+
 export function initStatusFit() {
   // Width changes come from the window and the sidebar resizers; content changes
   // from metrics, LSP state and the selection bar. Class changes are not observed,
   // so fitStatus() toggling them cannot re-trigger itself.
   new ResizeObserver(fitStatus).observe(statusEl);
-  new MutationObserver(fitStatus).observe(statusEl, { childList: true, subtree: true, characterData: true });
+  new MutationObserver(scheduleFitStatus).observe(statusEl, { childList: true, subtree: true, characterData: true });
   document.fonts?.ready.then(fitStatus);
 }

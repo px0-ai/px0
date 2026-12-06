@@ -7,17 +7,13 @@ import { updateStatus, updateMetricsDisplay } from './status.js';
 import { updateGitPanel } from './gitpanel.js';
 import { refreshUnpushed } from './unpushed.js';
 import { updateScopeCounts } from './prscope.js';
+import { updateReviewModeVisibility, onGitStateChanged } from './reviewflow.js';
+import { onStream, openStream, closeStream, streamOpen, streamTrafficAt } from './stream.js';
 
-let eventSource = null;
 let reconnectTimer = null;
 let lastSig = '';
 let refreshing = null;
 let lastRefreshAt = 0;
-let lastTrafficAt = Date.now();
-
-function markTraffic() {
-  lastTrafficAt = Date.now();
-}
 
 function reconnect() {
   disconnect();
@@ -31,6 +27,8 @@ async function handleWake() {
 }
 
 export function initGitStream() {
+  onStream('git-status', handleGitStatus);
+  onStream('metrics', updateMetricsDisplay);
   connect();
 
   // Instant refresh when user focuses the browser window
@@ -38,7 +36,7 @@ export function initGitStream() {
     if (document.visibilityState === 'visible') {
       const now = Date.now();
       // If the connection is closed, or if no SSE traffic has arrived for >5s, reconnect
-      if (!eventSource || eventSource.readyState !== EventSource.OPEN || (now - lastTrafficAt > 5000)) {
+      if (!streamOpen() || (now - streamTrafficAt() > 5000)) {
         handleWake();
       } else {
         triggerRefresh();
@@ -70,7 +68,7 @@ export function initGitStream() {
     }
 
     // 2. Stream watchdog: if tab is visible and no SSE events arrived for >12s, reconnect
-    if (document.visibilityState === 'visible' && (now - lastTrafficAt > 12000)) {
+    if (document.visibilityState === 'visible' && (now - streamTrafficAt() > 12000)) {
       handleWake();
     }
   }, 1000);
@@ -96,51 +94,16 @@ export function triggerRefresh() {
 }
 
 function connect() {
-  if (eventSource && eventSource.readyState !== EventSource.CLOSED) return;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-
   try {
-    const streamUrl = new URL('api/stream', document.baseURI || location.href).href;
-    eventSource = new EventSource(streamUrl);
-    markTraffic();
-
-    eventSource.onopen = () => {
-      markTraffic();
-    };
-
-    eventSource.addEventListener('git-status', async e => {
-      markTraffic();
-      try {
-        const data = JSON.parse(e.data);
-        await handleGitStatus(data);
-      } catch (err) {
-        // Drop malformed frame
-      }
-    });
-
-    eventSource.addEventListener('metrics', e => {
-      markTraffic();
-      try {
-        const data = JSON.parse(e.data);
-        updateMetricsDisplay(data);
-      } catch (err) {
-        // Drop malformed frame
-      }
-    });
-
-    eventSource.addEventListener('ping', () => {
-      markTraffic();
-    });
-
-    eventSource.onerror = () => {
-      disconnect();
+    openStream(() => {
       if (document.visibilityState === 'visible') {
         reconnectTimer = setTimeout(connect, 1500);
       }
-    };
+    });
   } catch (err) {
     // Fallback if EventSource fails to construct
   }
@@ -151,13 +114,10 @@ function disconnect() {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-  if (eventSource) {
-    eventSource.close();
-    eventSource = null;
-  }
+  closeStream();
 }
 
-async function handleGitStatus(data) {
+export async function handleGitStatus(data) {
   if (!data) return;
 
   // Identical snapshot to the last one applied (refocus, SSE reconnect): the
@@ -171,6 +131,7 @@ async function handleGitStatus(data) {
   }
   lastSig = sig;
 
+  if (S.meta && data.git !== undefined) S.meta.git = !!data.git;
   if (data.gitChanges !== undefined) S.meta.gitChanges = data.gitChanges;
   if (data.gitFiles !== undefined) S.meta.gitFiles = data.gitFiles;
 
@@ -181,6 +142,8 @@ async function handleGitStatus(data) {
   await refreshUnpushed(data);
 
   updateSidebarToggleState();
+  updateReviewModeVisibility();
+  onGitStateChanged(data);
   if (treeEl?.classList.contains('changed-only') && !hasGitView()) {
     await setSidebarMode('files');
   }
@@ -188,12 +151,13 @@ async function handleGitStatus(data) {
   const statuses = data.statuses || {};
   const dirtyDirs = data.dirtyDirs || {};
   const staged = data.staged || {};
+  const partial = data.partial || {};
   const yourStatuses = data.yourStatuses || {};
   const yourDirtyDirs = data.yourDirtyDirs || {};
 
   // Patch rendered tree items in place without full DOM reload
   try {
-    await patchTreeGitStatus(statuses, dirtyDirs, staged, yourStatuses, yourDirtyDirs);
+    await patchTreeGitStatus(statuses, dirtyDirs, staged, yourStatuses, yourDirtyDirs, partial);
   } catch (err) {
     console.error('Failed to patch tree git status', err);
   }

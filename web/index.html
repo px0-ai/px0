@@ -15,11 +15,95 @@
 <!-- Every web/themes/*.css joined by the server. See docs/internals/styling-and-themes.md. -->
 <link rel="stylesheet" href="static/themes.css">
 </head>
-<body>
+<body class="right-hidden threads-hidden">
 <div id="app">
+  <!-- Top Control Bar (Level 1 Menu): Mode toggle + View actions -->
+  <header id="main-top-bar" class="main-top-bar">
+    <!-- Workplace mode switch: Code, Review, and Code Understanding -->
+    <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode">
+      <button id="btn-mode-code" class="active" title="Code Mode ({Mod+Shift+C})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        <span>Code</span>
+      </button>
+      <button id="btn-mode-review" title="Review Workflow ({Mod+Shift+V})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        <span>Review</span>
+        <span id="review-badge-status" class="review-status-dot" hidden></span>
+      </button>
+      <button id="btn-mode-understanding" title="Code Understanding ({Mod+Shift+U})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+        <span>Code Understanding</span>
+      </button>
+    </div>
+
+    <div class="main-top-bar-spacer"></div>
+
+    <!-- View-mode switches: Diff, Markdown preview, Edit controls, Sidebar toggle -->
+    <div id="view-switches">
+      <!-- Markdown tabs only: switch between the rendered file and its source -->
+      <div id="md-switch" class="view-switch" role="group" aria-label="Preview or source" hidden>
+        <button data-md="preview" title="Rendered view ({Alt+M})">Preview</button>
+        <button data-md="source" title="File source ({Alt+M})">Source</button>
+      </div>
+      <!-- Modified files in a git repo only: view the file's diff against HEAD -->
+      <div id="diff-switch" class="view-switch diff-dropdown" role="group" aria-label="Diff view" hidden>
+        <button id="diff-source" data-diff-opt="source" title="Show the file ({Mod+D})">Source</button>
+        <div class="diff-seg">
+        <button id="diff-btn" title="Show git changes ({Mod+D})">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="diff-btn-icon"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg>
+          <span class="diff-btn-label">Diff</span>
+          <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="diff-caret"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
+        </button>
+        <div id="diff-menu" class="diff-menu" role="menu">
+          <div class="diff-menu-header">Diff View Mode</div>
+          <button type="button" class="diff-menu-item" data-diff-opt="split" role="menuitem" title="Side-by-side split diff view">
+            <span class="diff-item-check" aria-hidden="true">✓</span>
+            <div class="diff-item-content">
+              <span class="diff-item-title">Split</span>
+              <span class="diff-item-desc">Side-by-side</span>
+            </div>
+            <span class="diff-item-badge">Default</span>
+          </button>
+          <button type="button" class="diff-menu-item" data-diff-opt="unified" role="menuitem" title="Inline unified diff view">
+            <span class="diff-item-check" aria-hidden="true">✓</span>
+            <div class="diff-item-content">
+              <span class="diff-item-title">Unified</span>
+              <span class="diff-item-desc">Inline unified</span>
+            </div>
+          </button>
+        </div>
+        </div>
+      </div>
+      <!-- Direct file edit controls -->
+      <div id="edit-switch" class="view-switch" role="group" aria-label="Edit controls" hidden>
+        <button id="btn-edit-mode" title="Edit this file ({Mod+E})">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          <span>Edit</span>
+        </button>
+        <button id="btn-save-file" class="edit-btn-save" title="Save changes ({Mod+S})" hidden>
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span>Save</span>
+        </button>
+        <button id="btn-cancel-edit" class="edit-btn-done" title="Exit edit mode" hidden>
+          <span>Done</span>
+        </button>
+      </div>
+      <!-- Threads button -->
+      <button id="btn-top-threads" class="top-bar-btn btn-top-threads" title="Agent Threads ({Alt+T})">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Threads</span>
+        <span class="thr-tab-count" hidden></span>
+        <span class="thr-tab-dot" hidden></span>
+      </button>
+      <!-- Opens/toggles the right sidebar inspector (LSP & Tips) -->
+      <button id="btn-open-right" class="top-bar-btn open-right" title="Inspector (References, Symbols, Calls, Search, Tips) ({Mod+J})" aria-label="Toggle inspector"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+    </div>
+  </header>
+
+  <div id="app-body">
   <!-- SECTION: Sidebar (File explorer tree) -->
   <aside id="side">
-    <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><button id="btn-collapse-tree" class="mini" title="Collapse all folders" aria-label="Collapse all folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg></button><button id="btn-expand-tree" class="mini" title="Expand all project folders (ignored folders stay closed)" aria-label="Expand all project folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg></button><button id="btn-reindex" class="mini" title="Re-index"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></span></header>
+    <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><button id="btn-new-file" class="mini" title="New File" aria-label="New File"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button><button id="btn-new-folder" class="mini" title="New Folder" aria-label="New Folder"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></button><button id="btn-collapse-tree" class="mini" title="Collapse all folders" aria-label="Collapse all folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg></button><button id="btn-expand-tree" class="mini" title="Expand all project folders (ignored folders stay closed)" aria-label="Expand all project folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg></button><button id="btn-reindex" class="mini" title="Re-index"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></span></header>
     <!-- PR review only (web/src/prscope.js): whole PR vs just your own changes -->
     <div id="scope-bar" class="scope-bar" role="group" aria-label="Changes to show" hidden>
       <button type="button" data-scope="all" class="active" aria-pressed="true" title="Every file this PR changes, plus your edits">PR changes <span id="scope-all-n" class="scope-n">0</span></button>
@@ -55,6 +139,19 @@
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
           <span>No GitHub token configured &mdash; add one</span>
         </button>
+        <div id="git-notice" class="git-notice" role="status" aria-live="polite" hidden>
+          <div class="git-notice-head">
+            <span id="git-notice-title" class="git-notice-title"></span>
+            <button id="git-notice-close" class="git-notice-close" type="button" title="Dismiss">&times;</button>
+          </div>
+          <div id="git-notice-text" class="git-notice-text"></div>
+          <div id="git-notice-agent" class="git-agent-picker" hidden>
+            <select id="git-sync-harness" class="agent-harness-select" title="Coding harness"></select>
+            <select id="git-sync-model" class="agent-model-select" title="Model"></select>
+          </div>
+          <div id="git-notice-actions" class="git-notice-actions"></div>
+          <details id="git-notice-log" class="git-notice-log" hidden><summary>Agent output</summary><pre></pre></details>
+        </div>
         <div id="git-commit-section" class="git-commit-section">
           <div class="git-agent-picker">
             <select id="git-harness" class="agent-harness-select" title="Coding harness"></select>
@@ -71,18 +168,15 @@
             <span class="git-link-sep" aria-hidden="true">&middot;</span>
             <a id="git-instructions-link" class="git-instructions-link" href="#" role="button" title="Configure commit message instructions for AI in Settings">instructions for AI</a>
           </div>
-          <div class="git-panel-actions git-commit-actions">
-            <button id="git-stage-all" class="footer-btn" title="Stage all changes">Stage All</button>
-            <button id="git-commit" class="footer-btn" title="Stage changes to commit" disabled>Commit</button>
-          </div>
         </div>
         <div id="git-clean-state" class="git-clean-state" hidden>
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           <span>Working tree clean</span>
         </div>
-        <div class="git-panel-actions git-sync-actions">
-          <button id="git-pull" class="footer-btn" title="Pull (fast-forward only; refuses on conflict)">Pull</button>
+        <div class="git-panel-actions">
+          <button id="git-commit" class="footer-btn" title="Tick modified files to stage them for commit" disabled>Commit</button>
           <button id="git-push" class="footer-btn" title="No unpushed commits to push" disabled>Push</button>
+          <button id="git-pull" class="footer-btn" title="Pull (fast-forward only; if the branches diverged, offers a rebase or merge by your coding harness)">Pull</button>
         </div>
         <div id="git-recent-commits" class="git-recent-commits">
           <div class="git-recent-head">
@@ -105,6 +199,9 @@
       <a class="mini" href="https://github.com/px0-ai/px0" target="_blank" rel="noopener" title="px0 on GitHub" aria-label="px0 on GitHub">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
       </a>
+      <button class="mini" id="btn-help" title="Help & Tips" aria-label="Help & Tips">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </button>
       <button class="mini" id="btn-theme" title="Cycle theme (pick one: Command Palette > Select Theme)" aria-label="Cycle theme">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1" fill="currentColor"/><circle cx="17.5" cy="10.5" r="1" fill="currentColor"/><circle cx="8.5" cy="7.5" r="1" fill="currentColor"/><circle cx="6.5" cy="12.5" r="1" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
       </button>
@@ -120,79 +217,21 @@
 
   <!-- SECTION: Main Editor Area -->
   <main id="main">
-    <!-- PR review bar: shown only when this session is `px0 pr ...` (web/src/pr.js) -->
-    <div id="pr-bar" class="pr-bar" hidden>
-      <div class="pr-bar-row">
-        <a id="pr-link" class="pr-link" target="_blank" rel="noopener noreferrer" title="Open on GitHub">
-          <span id="pr-badge" class="pr-badge"></span>
-          <span id="pr-title" class="pr-title"></span>
-        </a>
-        <span id="pr-merged-badge" class="pr-merged-badge" hidden>Merged</span>
-        <span id="pr-refs" class="pr-refs"></span>
-        <span class="grow"></span>
-        <span id="pr-diff-warning" class="pr-diff-warning" hidden>&#9888; diff base unresolved</span>
-        <button id="pr-readonly-note" class="pr-readonly-note" type="button" hidden title="Set GITHUB_TOKEN, set GH_TOKEN, or run 'gh auth login' -- or click to connect">No GitHub token &mdash; click to connect</button>
-        <span id="pr-draft-count" class="pr-draft-count"></span>
-      </div>
-      <div class="pr-bar-row pr-review-row">
-        <textarea id="pr-review-body" class="pr-review-body" rows="1" spellcheck="false" autocomplete="off" placeholder="Review summary / verdict comment (optional)..."></textarea>
-        <button id="pr-batch-apply" class="footer-btn pr-btn-batch-apply" hidden title="Dispatch AI agent to apply all draft review comments directly to the codebase">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="footer-btn-icon"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
-          <span class="footer-btn-label">Batch Apply</span>
-        </button>
-        <button id="pr-submit-comment" class="footer-btn pr-btn-neutral" title="Submit review with drafts, without approval or change requests">Submit Review</button>
-        <button id="pr-submit-request-changes" class="footer-btn pr-btn-request-changes" hidden title="Request changes on this PR">Request Changes</button>
-        <button id="pr-submit-approve" class="footer-btn pr-btn-approve" hidden title="Approve this PR">Approve</button>
-      </div>
-    </div>
-    <!-- File Tabs -->
+    <!-- File Tabs (Level 2: directly below top menu bar) -->
     <div id="tabs"></div>
-    <!-- View-mode switches, pinned to the right of the tab bar -->
-    <div id="view-switches">
-      <!-- Markdown tabs only: switch between the rendered file and its source -->
-      <div id="md-switch" class="view-switch" role="group" aria-label="Preview or source" hidden>
-        <button data-md="preview" title="Rendered view ({Alt+M})">Preview</button>
-        <button data-md="source" title="File source ({Alt+M})">Source</button>
-        <button id="btn-copy-md" class="view-switch-copy" data-action="copy-md" title="Copy raw Markdown of this file" aria-label="Copy raw Markdown"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" style="margin-right:3px;vertical-align:-1px;"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><span>Copy Markdown</span></button>
-      </div>
-      <!-- Modified files in a git repo only: view the file's configured diff -->
-      <div id="diff-switch" class="view-switch diff-dropdown" role="group" aria-label="Diff view" hidden>
-        <button id="diff-source" data-diff-opt="source" title="Show the file ({Mod+D})">Source</button>
-        <div class="diff-seg">
-        <button id="diff-btn" title="Show git changes ({Mod+D})">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="diff-btn-icon"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg>
-          <span class="diff-btn-label">Diff</span>
-          <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="diff-caret"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
-        </button>
-        <div id="diff-menu" class="diff-menu" role="menu">
-          <div class="diff-menu-header">Diff View Mode</div>
-          <button type="button" class="diff-menu-item" data-diff-opt="split" role="menuitem" title="Side-by-side split diff view">
-            <span class="diff-item-check" aria-hidden="true">✓</span>
-            <div class="diff-item-content">
-              <span class="diff-item-title">Split</span>
-              <span class="diff-item-desc">Side-by-side</span>
-            </div>
-            <span class="diff-item-badge">Default</span>
-          </button>
-          <button type="button" class="diff-menu-item" data-diff-opt="unified" role="menuitem" title="Inline unified diff view">
-            <span class="diff-item-check" aria-hidden="true">✓</span>
-            <div class="diff-item-content">
-              <span class="diff-item-title">Unified</span>
-              <span class="diff-item-desc">Inline unified</span>
-            </div>
-          </button>
-        </div>
-        </div>
-      </div>
-      <!-- Opens the right sidebar; shown only while it is closed -->
-      <button id="btn-open-right" class="open-right" title="Open sidebar ({Mod+J})" aria-label="Open right sidebar"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
-    </div>
 
     <!-- Virtualized Code Editor Viewport -->
     <div id="editor">
       <!-- #viewport handles scrolling; #sizer sets full document scroll height; #rows renders only visible DOM rows -->
       <div id="viewport">
         <div id="sizer"><div id="rows"></div><div id="caret" hidden></div></div>
+      </div>
+      <!-- Direct editing overlay -->
+      <div id="editview" hidden>
+        <div id="editview-gutter" class="editview-gutter"></div>
+        <div class="editview-wrap">
+          <textarea id="editview-textarea" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+        </div>
       </div>
       <!-- Preview: covers the code view for a Markdown tab, or a CSV/TSV tab as a table (Alt+M toggles) -->
       <div id="mdview" hidden><article id="md" class="md"></article></div>
@@ -301,6 +340,239 @@
       <div id="pr-comment-list" class="pr-comment-list" hidden></div>
     </div>
 
+    <!-- Review Mode Workspace (Full-screen dedicated UX) -->
+    <div id="review-view" class="review-view layout-vertical" hidden>
+      <!-- Top Review Header: Scope, Progress, Lens Switcher, Diff Mode & AI Audit -->
+      <header id="rv-header" class="rv-header">
+        <div class="rv-header-left">
+          <span id="rv-scope-pill" class="rv-scope-pill" title="Diff range">Changes</span>
+          <span id="rv-stats" class="rv-stats">0 files</span>
+          <div id="rv-progress" class="rv-progress" title="Review progress">
+            <div class="rv-progress-track"><div id="rv-progress-fill" class="rv-progress-fill" style="width:0%"></div></div>
+            <span id="rv-progress-label" class="rv-progress-label">0 / 0 reviewed</span>
+          </div>
+        </div>
+
+        <div class="rv-header-right">
+          <!-- Mobile / narrow chapter picker -->
+          <select id="rv-narrow-nav" class="rv-narrow-nav" aria-label="Jump to section" hidden></select>
+
+          <div class="rv-lens-switch" role="group" aria-label="Review lens">
+            <button type="button" class="rv-lens-btn active" data-lens="guided" title="Guided Story order (g)">Guided</button>
+            <button type="button" class="rv-lens-btn" data-lens="risk" title="Sorted by risk & edge cases">Risk</button>
+            <button type="button" class="rv-lens-btn" data-lens="files" title="All files list (f)">Files</button>
+          </div>
+
+          <div class="rv-diff-toggle" role="group" aria-label="Diff layout">
+            <button type="button" id="rv-diff-unified" class="rv-diff-btn active" data-diff-mode="unified" title="Unified diff (v)">Unified</button>
+            <button type="button" id="rv-diff-split" class="rv-diff-btn" data-diff-mode="split" title="Side-by-side split diff (v)">Split</button>
+          </div>
+
+          <button type="button" id="btn-rv-audit-drawer" class="rv-audit-btn" title="Toggle AI Audit Inspector (a)" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M16 14a4 4 0 0 1 4 4v2H4v-2a4 4 0 0 1 4-4h8z"/></svg>
+            <span>AI Audit</span>
+            <span id="review-stages-count-badge" class="rv-audit-badge">4</span>
+          </button>
+
+          <button type="button" id="btn-refresh-walkthrough" class="mini rv-icon-btn" title="Refresh diff & analysis" aria-label="Refresh">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main 3-Zone Workspace Body -->
+      <div id="rv-body" class="rv-body">
+        <!-- Zone 1: Left Story Map Rail -->
+        <aside id="rv-rail" class="rv-rail" aria-label="Review Story Map">
+          <div id="rv-rail-content" class="rv-rail-content">
+            <div class="rv-empty-rail">Loading chapters...</div>
+          </div>
+          <div class="rv-rail-foot">
+            <span class="rv-kbd-hint"><kbd>j</kbd>/<kbd>k</kbd> file</span>
+            <span class="rv-kbd-hint"><kbd>[</kbd>/<kbd>]</kbd> chapter</span>
+            <span class="rv-kbd-hint"><kbd>r</kbd> reviewed</span>
+          </div>
+        </aside>
+
+        <!-- Zone 2: Center Contextual Diff & Overview Canvas -->
+        <main id="rv-canvas" class="rv-canvas" tabindex="-1">
+          <div id="rv-canvas-inner" class="rv-canvas-inner">
+            <div class="review-empty-state"><div class="review-spinner"></div><p>Analyzing changes...</p></div>
+          </div>
+        </main>
+
+        <!-- Zone 3: On-Demand Right Inspector Drawer (Folded AI Audit Workflow) -->
+        <aside id="rv-drawer" class="rv-drawer" aria-label="AI Audit Inspector" hidden>
+          <div class="rv-drawer-head">
+            <div class="rv-drawer-title-wrap">
+              <span class="rv-drawer-title">AI Audit</span>
+              <span id="review-workflow-name" class="rv-drawer-sub">PR Review Workflow</span>
+            </div>
+            <div class="rv-drawer-actions">
+              <button id="btn-run-review-flow" class="rv-run-btn" title="Run all AI audit stages">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span id="btn-run-review-label">Run</span>
+              </button>
+              <button id="btn-stop-review-flow" class="rv-stop-btn" title="Stop running audit" hidden>
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <span>Stop</span>
+              </button>
+              <button id="btn-add-review-stage" class="mini" title="Add audit stage" aria-label="Add audit stage">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button id="btn-review-settings" class="mini" title="Configure audit stages" aria-label="Configure audit stages">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button id="btn-rv-drawer-close" class="mini" title="Close AI Audit (Esc)" aria-label="Close AI Audit">&times;</button>
+            </div>
+          </div>
+
+          <!-- Stale Analysis Banner (shown when commit or diff base changed since last run) -->
+          <div id="rv-stale-banner" class="rv-stale-banner" role="status" hidden>
+            <div class="rv-stale-text">
+              <strong>Analysis is stale</strong>
+              <span id="rv-stale-reason">Commit changed since this analysis ran.</span>
+            </div>
+            <button type="button" id="btn-rerun-stale-audit" class="rv-stale-rerun-btn" title="Rerun all AI audit stages on the latest commit">Rerun Analysis</button>
+          </div>
+
+          <!-- Compact Stage Selector Strip -->
+          <div id="review-stages-container" class="rv-drawer-stages"></div>
+
+          <!-- Active Stage Conversation -->
+          <section id="review-stage-main" class="rv-drawer-stage-main">
+            <header class="rv-drawer-stage-head">
+              <div class="rv-drawer-stage-info">
+                <span id="review-stage-badge" class="review-stage-badge">Stage 1</span>
+                <h3 id="review-stage-title" class="rv-drawer-stage-title">What this PR does</h3>
+              </div>
+              <div class="rv-drawer-stage-actions">
+                <span id="review-stage-status-tag" class="review-status-tag">Pending</span>
+                <button id="btn-edit-stage-inline" class="mini" title="Edit stage prompt" aria-label="Edit stage">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                </button>
+                <button id="btn-rerun-stage" class="mini" title="Re-run this stage" aria-label="Re-run stage">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+              </div>
+            </header>
+
+            <div id="review-question-banner" class="rv-drawer-question">
+              <span id="review-question-text" class="review-question-text"></span>
+              <button id="btn-quick-edit-q" class="mini" title="Edit Question" aria-label="Edit Question">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              </button>
+            </div>
+
+            <!-- Inline Stage Editor -->
+            <div id="review-stage-inline-editor" class="review-stage-inline-editor" hidden>
+              <div class="review-inline-edit-row">
+                <label>Stage Title</label>
+                <input type="text" id="inline-edit-stage-title" class="review-inline-input" placeholder="e.g. Performance Impact">
+              </div>
+              <div class="review-inline-edit-row">
+                <label>Review Question</label>
+                <textarea id="inline-edit-stage-q" class="review-inline-textarea" rows="2" placeholder="e.g. Are there any performance bottlenecks?"></textarea>
+              </div>
+              <div class="review-inline-edit-row">
+                <label>AI Prompt Instructions</label>
+                <textarea id="inline-edit-stage-prompt" class="review-inline-textarea" rows="3" placeholder="Detailed instructions for the AI reviewer..."></textarea>
+              </div>
+              <div class="review-inline-edit-actions">
+                <button id="btn-save-stage-inline" class="footer-btn primary">Save</button>
+                <button id="btn-cancel-stage-inline" class="footer-btn">Cancel</button>
+              </div>
+            </div>
+
+            <!-- Transcript -->
+            <div id="review-thread-msgs" class="review-thread-msgs thr-msgs"></div>
+
+            <!-- Follow-up Composer -->
+            <div class="review-compose-wrap">
+              <div class="review-compose-inner">
+                <textarea id="review-compose-input" class="agent-input review-input" rows="2" spellcheck="false" autocomplete="off" placeholder="Ask a follow-up question..."></textarea>
+                <div class="review-compose-foot">
+                  <span class="agent-hint">Enter to send</span>
+                  <button id="review-compose-send" class="agent-send review-send-btn">Send</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+
+    <!-- Code Understanding Mode Workspace -->
+    <div id="understanding-view" class="understanding-view" hidden>
+      <header class="cu-header">
+        <div class="cu-header-left">
+          <span class="cu-title">Code Understanding</span>
+          <span id="cu-scope-subtitle" class="cu-subtitle">Explore how this codebase fits together</span>
+        </div>
+        <div class="cu-header-right">
+          <div class="rv-lens-switch" role="group" aria-label="Understanding scope">
+            <button type="button" class="cu-scope-btn active" data-cu-scope="codebase" title="Understand the whole codebase">Whole Codebase</button>
+            <button type="button" class="cu-scope-btn" data-cu-scope="changes" title="Understand current PR or local changes">PR / Changes</button>
+          </div>
+          <button type="button" id="btn-refresh-understanding" class="mini rv-icon-btn" title="Refresh code map" aria-label="Refresh code map">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+        </div>
+      </header>
+      <div id="cu-body" class="cu-body">
+        <div id="cu-content" class="cu-content">
+          <div class="review-empty-state"><div class="review-spinner"></div><p>Mapping codebase...</p></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Jump Return Pill (shown in Code Mode when jumped from a review link) -->
+    <div id="review-return-pill" class="review-return-pill" hidden>
+      <span class="review-return-icon">&#8617;</span>
+      <span id="review-return-label">Viewing from Review</span>
+      <button id="btn-return-to-review" class="review-return-btn" title="Return to Review Mode ({Mod+Shift+V})">
+        Back to Review <kbd data-caps="Mod+Shift+V">Mod+Shift+V</kbd>
+      </button>
+      <button id="btn-dismiss-review-return" class="review-return-close" title="Dismiss">&times;</button>
+    </div>
+
+    <!-- PR review bar: shown only when this session is `px0 pr ...` (web/src/pr.js) -->
+    <div id="pr-bar" class="pr-bar" hidden>
+      <div class="pr-bar-row">
+        <a id="pr-link" class="pr-link" target="_blank" rel="noopener noreferrer" >
+          <span id="pr-badge" class="pr-badge"></span>
+          <span id="pr-title" class="pr-title"></span>
+        </a>
+        <span id="pr-merged-badge" class="pr-merged-badge" hidden>Merged</span>
+        <span id="pr-refs" class="pr-refs"></span>
+        <button id="pr-merge-state" class="pr-merge-state" type="button" hidden></button>
+        <button id="pr-rebase-ai" class="footer-btn pr-btn-rebase-ai" type="button" hidden title="Rebase onto base branch with AI and resolve conflicts">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="footer-btn-icon"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
+          <span class="footer-btn-label">Rebase with AI</span>
+        </button>
+        <span class="grow"></span>
+        <span id="pr-diff-warning" class="pr-diff-warning" hidden>&#9888; diff base unresolved</span>
+        <button id="pr-readonly-note" class="pr-readonly-note" type="button" hidden >No token &mdash; click to connect</button>
+        <span id="pr-draft-count" class="pr-draft-count"></span>
+      </div>
+      <div class="pr-bar-row pr-review-row">
+        <textarea id="pr-review-body" class="pr-review-body" rows="1" spellcheck="false" autocomplete="off" placeholder="Review summary / verdict comment (optional)..."></textarea>
+        <button id="pr-batch-apply" class="footer-btn pr-btn-batch-apply" hidden title="Dispatch AI agent to apply all draft review comments directly to the codebase">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="footer-btn-icon"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
+          <span class="footer-btn-label">Batch Apply</span>
+        </button>
+        <button id="pr-submit-comment" class="footer-btn pr-btn-neutral" title="Submit review with drafts, without approval or change requests">Submit Review</button>
+        <button id="pr-submit-request-changes" class="footer-btn pr-btn-request-changes" hidden title="Request changes on this PR">Request Changes</button>
+        <button id="pr-submit-approve" class="footer-btn pr-btn-approve" hidden title="Approve this PR">Approve</button>
+        <!-- Merge: split button -- the last-used method, and a caret to pick another (web/src/prmerge.js) -->
+        <div id="pr-merge-group" class="pr-merge-group" hidden>
+          <button id="pr-merge" class="footer-btn pr-btn-merge" type="button">Squash and merge</button>
+          <button id="pr-merge-caret" class="footer-btn pr-btn-merge pr-merge-caret" type="button" aria-haspopup="menu" title="Choose how to merge">&#9662;</button>
+          <div id="pr-merge-menu" class="pr-merge-menu" role="menu" hidden></div>
+        </div>
+      </div>
+    </div>
+
     <!-- PR comments bottom panel: existing GitHub comments (top-level and
          inline) plus your own draft review comments, open by default for the
          life of a PR review session. web/src/pr.js owns everything in it. -->
@@ -339,6 +611,31 @@
     <!-- LSP management menu, opened from LSP status bar button -->
     <div id="lsp-menu" role="menu" hidden></div>
 
+    <!-- Floating Async Tip Widget (web/src/tips.js) -->
+    <div id="tip-widget" class="tip-widget" hidden>
+      <div class="tip-widget-head">
+        <div class="tip-widget-tag-group">
+          <svg class="tip-widget-bulb" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"/></svg>
+          <span class="tip-widget-label">Tip</span>
+          <button id="tip-widget-tag" class="tip-tag-pill" type="button" title="Filter tips by this category"></button>
+          <span id="tip-widget-count" class="tip-count-chip"></span>
+        </div>
+        <button id="tip-widget-close" class="tip-btn-close" type="button" title="Dismiss tip">&times;</button>
+      </div>
+      <div class="tip-widget-body">
+        <h4 id="tip-widget-title" class="tip-widget-title"></h4>
+        <div id="tip-widget-content" class="tip-widget-content"></div>
+      </div>
+      <div class="tip-widget-foot">
+        <button id="tip-widget-hide-perm" class="tip-btn-link" type="button" title="Permanently hide tips in the interface">Don't show tips</button>
+        <div class="tip-widget-actions">
+          <button id="tip-widget-prev" class="tip-btn-nav" type="button" title="Previous tip">&lsaquo;</button>
+          <button id="tip-widget-next" class="tip-btn-nav" type="button" title="Next tip">&rsaquo;</button>
+          <button id="tip-widget-all" class="tip-btn-all" type="button" title="View all tips in IDE">All Tips</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Bottom Status Bar -->
     <footer id="status">
       <!-- Selection actions: replace the buttons and size below while code is selected -->
@@ -346,7 +643,7 @@
         <span class="sel-chip">Selection</span>
         <button class="footer-btn" data-sel="copy-source" title="Copy source code as is ({Mod+C})"><span class="footer-btn-label">Copy Source</span><kbd class="footer-kbd" data-keys="Mod+C"></kbd></button>
         <button class="footer-btn" data-sel="copy-preview-text" title="Copy formatted text ({Mod+C})" hidden><span class="footer-btn-label">Copy Text</span><kbd class="footer-kbd" data-keys="Mod+C"></kbd></button>
-        <button class="footer-btn" data-sel="copy-markdown" title="Copy raw Markdown" hidden><span class="footer-btn-label">Copy Markdown</span><kbd class="footer-kbd" data-keys="Alt+M"></kbd></button>
+        <button class="footer-btn" data-sel="copy-markdown" title="Copy raw Markdown" hidden><span class="footer-btn-label">Copy Raw Markdown</span><kbd class="footer-kbd" data-keys="Alt+M"></kbd></button>
         <button class="footer-btn" data-sel="copy-ref" title="Copy file and line reference ({Alt+C})"><span class="footer-btn-label">Copy Ref</span><kbd class="footer-kbd" data-keys="Alt+C"></kbd></button>
         <button class="footer-btn" data-sel="copy-agent" title="Copy snippet with file path and line numbers ({Alt+A})"><span class="footer-btn-label">Copy with Context</span><kbd class="footer-kbd" data-keys="Alt+A"></kbd></button>
         <button class="footer-btn" data-sel="thread" title="Start a thread on this selection ({Alt+T})"><span class="footer-btn-label">Thread</span><kbd class="footer-kbd" data-keys="Alt+T"></kbd></button>
@@ -389,11 +686,11 @@
   <aside id="right-side">
     <header class="inspector-head">
       <div class="inspector-tabs">
-        <button class="inspector-tab" data-itab="threads" id="tab-threads" title="Long-running conversations with a coding harness ({Alt+T} on a selection)" hidden>Threads<span class="thr-tab-count" hidden></span><span class="thr-tab-dot" hidden></span></button>
         <button class="inspector-tab active" data-itab="refs" title="View references across workspace">References</button>
         <button class="inspector-tab" data-itab="symbols" title="View file symbols outline">Symbols</button>
         <button class="inspector-tab" data-itab="calls" title="Trace callers and callees ({Alt+Shift+H})">Calls</button>
         <button class="inspector-tab" data-itab="search" title="Search text across workspace ({Mod+Shift+F})">Search</button>
+        <button class="inspector-tab" data-itab="tips" id="tab-tips" title="Tips & Tricks">Tips</button>
       </div>
       <div class="inspector-head-actions">
         <button id="btn-close-right" class="mini" title="Close inspector (Esc)">&#10005;</button>
@@ -448,9 +745,43 @@
         <div class="hint">Search text across every indexed file.</div>
       </div>
     </section>
-    <!-- Right Pane 5: Threads. Long-running, multi-turn conversations with a
-         coding harness, anchored to code. web/src/thread.js owns it. -->
-    <section class="inspector-pane" id="pane-right-threads">
+    <!-- Right Pane 5: Tips & Tricks. Browse, search and filter all px0 tips. web/src/tips.js owns it. -->
+    <section class="inspector-pane" id="pane-right-tips">
+      <div class="inspector-bar tips-header-bar">
+        <div class="tips-search-wrap">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="tips-filter" placeholder="Filter tips..." autocomplete="off" spellcheck="false">
+        </div>
+        <span id="tips-count-badge" class="inspector-badge">0 tips</span>
+        <button id="btn-refresh-tips" class="mini" title="Reload tips from px0.ai">&#x21bb;</button>
+      </div>
+      <div class="tips-toolbar-sub">
+        <label class="tips-setting-toggle" title="Toggle automatic tip popups in interface">
+          <input type="checkbox" id="tips-toggle-popup" checked>
+          <span>Show tip popups in interface</span>
+        </label>
+      </div>
+      <div class="panel-body" id="tips-list"></div>
+    </section>
+  </aside>
+
+  <!-- Threads Resizer Divider -->
+  <div id="threads-resizer" title="Drag to resize threads sidebar"></div>
+
+  <!-- SECTION: Dedicated Threads Sidebar -->
+  <aside id="threads-side">
+    <header class="inspector-head threads-head">
+      <div class="threads-head-title">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="threads-head-label">Threads</span>
+        <span class="thr-tab-count" hidden></span>
+        <span class="thr-tab-dot" hidden></span>
+      </div>
+      <div class="inspector-head-actions">
+        <button id="btn-close-threads" class="mini" title="Close threads (Esc)">&#10005;</button>
+      </div>
+    </header>
+
     <!-- Inline edit comments: one box per edit being composed or in flight, kept at the top of the
          Threads pane. #agent-batch-bar applies every added comment together, and each applied
          edit becomes a thread in the list below. web/src/agent.js owns it. -->
@@ -479,47 +810,51 @@
       </div>
       <div id="agentbox-list" class="agentbox-list"></div>
     </div>
-      <div id="thr-list-view" class="thr-view">
-        <div class="inspector-bar">
-          <span class="calls-dir" id="thr-filter">
-            <button class="opt on" data-thr-filter="all" title="Every thread in this workspace">All</button>
-            <button class="opt" data-thr-filter="file" title="Threads started in the open file">This file</button>
-          </span>
-          <button id="thr-new" class="thr-btn-primary" title="Start a thread about the workspace or the selection">+ New</button>
-        </div>
-        <div class="panel-body" id="thr-list"></div>
+
+    <!-- Threads list view -->
+    <div id="thr-list-view" class="thr-view">
+      <div class="inspector-bar">
+        <span class="calls-dir" id="thr-filter">
+          <button class="opt on" data-thr-filter="all" title="Every thread in this workspace">All</button>
+          <button class="opt" data-thr-filter="file" title="Threads started in the open file">This file</button>
+        </span>
+        <button id="thr-new" class="thr-btn-primary" title="Start a thread about the workspace or the selection">+ New</button>
       </div>
-      <div id="thr-thread-view" class="thr-view" hidden>
-        <div class="inspector-bar thr-head">
-          <button id="thr-back" class="mini" title="All threads" aria-label="All threads">&#8592;</button>
-          <span class="inspector-sym-title" id="thr-title">New thread</span>
-          <button id="thr-delete" class="mini" title="Delete this thread" aria-label="Delete thread" hidden><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+      <div class="panel-body" id="thr-list"></div>
+    </div>
+
+    <!-- Thread detail & conversation view -->
+    <div id="thr-thread-view" class="thr-view" hidden>
+      <div class="inspector-bar thr-head">
+        <button id="thr-back" class="mini" title="All threads" aria-label="All threads">&#8592;</button>
+        <span class="inspector-sym-title" id="thr-title">New thread</span>
+        <button id="thr-delete" class="mini" title="Delete this thread" aria-label="Delete thread" hidden><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+      </div>
+      <div id="thr-anchor" class="thr-anchor" hidden></div>
+      <div id="thr-msgs" class="thr-msgs"></div>
+      <div class="thr-compose">
+        <!-- PR review only: what this thread is about (thread.js) -->
+        <div id="thr-scope" class="thr-scope" role="group" aria-label="What this thread is about" hidden>
+          <span class="thr-scope-label">About</span>
+          <button type="button" data-scope="pr" title="The whole pull request: merge-base to PR head">Whole PR</button>
+          <button type="button" data-scope="mine" title="Only your own changes on top of the PR (uncommitted and unpushed)">My changes</button>
+          <button type="button" data-scope="selection" title="Just the code this thread is anchored to">Selection</button>
         </div>
-        <div id="thr-anchor" class="thr-anchor" hidden></div>
-        <div id="thr-msgs" class="thr-msgs"></div>
-        <div class="thr-compose">
-          <!-- PR review only: what this thread is about (thread.js) -->
-          <div id="thr-scope" class="thr-scope" role="group" aria-label="What this thread is about" hidden>
-            <span class="thr-scope-label">About</span>
-            <button type="button" data-scope="pr" title="The whole pull request: merge-base to PR head">Whole PR</button>
-            <button type="button" data-scope="mine" title="Only your own changes on top of the PR (uncommitted and unpushed)">My changes</button>
-            <button type="button" data-scope="selection" title="Just the code this thread is anchored to">Selection</button>
-          </div>
-          <div class="agent-meta">
-            <span class="agent-meta-label">Model</span>
-            <select class="agent-harness-select" id="thr-harness" title="Coding harness"></select>
-            <select class="agent-model-select" id="thr-model" title="Model"></select>
-          </div>
-          <textarea id="thr-input" class="agent-input" rows="3" spellcheck="false" autocomplete="off" placeholder="Ask about this code, or ask for changes anywhere..."></textarea>
-          <div class="agent-foot">
-            <span class="agent-hint" id="thr-hint">Enter to send, Shift+Enter for a new line</span>
-            <button id="thr-stop" class="agent-cancel" title="Stop this reply" hidden>Stop</button>
-            <button id="thr-send" class="agent-send" title="Send message">Send</button>
-          </div>
+        <div class="agent-meta">
+          <span class="agent-meta-label">Model</span>
+          <select class="agent-harness-select" id="thr-harness" title="Coding harness"></select>
+          <select class="agent-model-select" id="thr-model" title="Model"></select>
+        </div>
+        <textarea id="thr-input" class="agent-input" rows="3" spellcheck="false" autocomplete="off" placeholder="Ask about this code, or ask for changes anywhere..."></textarea>
+        <div class="agent-foot">
+          <span class="agent-hint" id="thr-hint">Enter to send, Shift+Enter for a new line</span>
+          <button id="thr-stop" class="agent-cancel" title="Stop this reply" hidden>Stop</button>
+          <button id="thr-send" class="agent-send" title="Send message">Send</button>
         </div>
       </div>
-    </section>
+    </div>
   </aside>
+  </div>
 </div>
 
 <!-- SECTION: Command / File / Symbol Palette Modal (Cmd+K / Ctrl+P) -->
@@ -536,6 +871,84 @@
 <div id="vim-helpsheet" hidden></div>
 
 <!-- SECTION: Settings Modal (Cmd+, / Ctrl+,) -->
+<!-- PR merge dialog: method, commit title/message (rewritable by the harness), and what blocks merging now (web/src/prmerge.js) -->
+<div id="pr-merge-modal" class="modal-overlay" hidden>
+  <div class="pr-merge-dialog" role="dialog" aria-modal="true" aria-labelledby="pr-merge-title">
+    <header class="pr-merge-head">
+      <div class="pr-merge-head-text">
+        <h2 id="pr-merge-title">Merge pull request</h2>
+        <span id="pr-merge-refs" class="pr-merge-refs"></span>
+      </div>
+      <button id="pr-merge-close" class="git-notice-close" type="button" title="Close (Esc)">&times;</button>
+    </header>
+    <div id="pr-merge-methods" class="pr-merge-methods" role="radiogroup" aria-label="Merge method"></div>
+    <p id="pr-merge-explain" class="pr-merge-explain"></p>
+    <div id="pr-merge-warnings" class="pr-merge-warnings"></div>
+    <div id="pr-merge-commit" class="pr-merge-commit">
+      <div id="pr-merge-ai-checkbox-wrap" class="pr-merge-ai-checkbox-wrap" hidden>
+        <label class="pr-merge-checkbox-label" for="pr-merge-ai-checkbox">
+          <input type="checkbox" id="pr-merge-ai-checkbox">
+          <span class="pr-merge-checkbox-text">Rewrite commit message with AI</span>
+        </label>
+      </div>
+      <label class="pr-merge-label" for="pr-merge-commit-title">Commit title</label>
+      <input id="pr-merge-commit-title" class="pr-merge-input" type="text" spellcheck="false" autocomplete="off">
+      <div class="pr-merge-label-row">
+        <label class="pr-merge-label" for="pr-merge-commit-body">Commit message</label>
+        <a id="pr-merge-reset" href="#" class="pr-merge-link">Reset to default</a>
+      </div>
+      <textarea id="pr-merge-commit-body" class="pr-merge-input pr-merge-body" rows="8" spellcheck="false" autocomplete="off"></textarea>
+      <div id="pr-merge-ai-row" class="pr-merge-ai">
+        <input id="pr-merge-ai-instruction" class="pr-merge-input" type="text" spellcheck="false" autocomplete="off" placeholder="Instructions for this rewrite (optional), e.g. Conventional Commits, mention the ticket">
+        <div class="git-agent-picker">
+          <select id="pr-merge-harness" class="agent-harness-select" title="Coding harness"></select>
+          <select id="pr-merge-model" class="agent-model-select" title="Model"></select>
+        </div>
+        <button id="pr-merge-ai" class="footer-btn" type="button" title="Have the harness rewrite the title and message from the PR's commits and diff">Rewrite with AI</button>
+      </div>
+      <span id="pr-merge-instructions-note" class="pr-merge-note" hidden>Your <a id="pr-merge-instructions-link" href="#" class="pr-merge-link">commit message instructions</a> from Settings apply too.</span>
+    </div>
+    <ol id="pr-merge-commit-list" class="pr-merge-commit-list" hidden></ol>
+    <div id="pr-merge-err" class="agent-err" hidden></div>
+    <footer class="pr-merge-foot">
+      <span id="pr-merge-hint" class="agent-hint"></span>
+      <button id="pr-merge-cancel" class="footer-btn" type="button">Cancel</button>
+      <button id="pr-merge-confirm" class="footer-btn pr-btn-merge" type="button">Confirm merge</button>
+    </footer>
+  </div>
+</div>
+
+<!-- Connect dialog: create, paste and check a forge token without a restart (web/src/forgeconnect.js) -->
+<div id="forge-connect-modal" class="modal-overlay" hidden>
+  <div class="pr-merge-dialog forge-connect-dialog" role="dialog" aria-modal="true" aria-labelledby="forge-connect-title">
+    <header class="pr-merge-head">
+      <div class="pr-merge-head-text">
+        <h2 id="forge-connect-title">Connect</h2>
+        <span id="forge-connect-host" class="pr-merge-refs"></span>
+      </div>
+      <button id="forge-connect-close" class="git-notice-close" type="button" title="Close (Esc)">&times;</button>
+    </header>
+    <p id="forge-connect-why" class="pr-merge-explain"></p>
+    <ol id="forge-connect-steps" class="forge-connect-steps"></ol>
+    <label class="pr-merge-label" for="forge-connect-token">Token</label>
+    <input id="forge-connect-token" class="pr-merge-input" type="password" spellcheck="false" autocomplete="off" placeholder="Paste the token">
+    <div id="forge-connect-extra" class="forge-connect-extra" hidden>
+      <label id="forge-connect-extra-label" class="pr-merge-label" for="forge-connect-extra-input"></label>
+      <input id="forge-connect-extra-input" class="pr-merge-input" type="text" spellcheck="false" autocomplete="off">
+      <span id="forge-connect-extra-hint" class="pr-merge-note"></span>
+    </div>
+    <div id="forge-connect-err" class="agent-err" hidden></div>
+    <span id="forge-connect-check" class="pr-merge-note"></span>
+    <span id="forge-connect-alt" class="pr-merge-note"></span>
+    <footer class="pr-merge-foot">
+      <a id="forge-connect-settings" href="#" class="pr-merge-link">Open Settings</a>
+      <span id="forge-connect-hint" class="agent-hint"></span>
+      <button id="forge-connect-cancel" class="footer-btn" type="button">Cancel</button>
+      <button id="forge-connect-submit" class="footer-btn pr-btn-merge" type="button">Connect</button>
+    </footer>
+  </div>
+</div>
+
 <div id="settings-modal" class="modal-overlay" hidden>
   <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header class="settings-header">
@@ -611,6 +1024,82 @@
       <div class="lightbox-canvas bg-checker" id="lb-canvas">
         <img id="lb-img" src="" alt="">
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Dialog for Configuring Review Workflow -->
+<div id="review-config-dialog" class="modal-overlay" hidden>
+  <div class="settings-dialog review-config-dialog-box" role="dialog" aria-modal="true" aria-labelledby="review-config-title">
+    <header class="settings-header">
+      <div class="settings-title-group">
+        <h2 id="review-config-title">Configure Review Workflow</h2>
+        <span class="settings-path-badge">.px0/workflows.json</span>
+      </div>
+      <div class="settings-header-actions">
+        <button id="review-config-close" class="mini settings-close-btn" title="Close (Esc)">&#10005;</button>
+      </div>
+    </header>
+    <div class="review-config-body">
+      <div class="review-config-field">
+        <label>Workflow Name</label>
+        <input type="text" id="review-config-wf-name" placeholder="e.g. Standard PR Review">
+      </div>
+      <div class="review-config-stages-head">Stages Pipeline</div>
+      <div id="review-config-stages" class="review-config-stages"></div>
+    </div>
+    <footer class="settings-foot">
+      <button id="review-config-save" class="footer-btn pr-btn-merge">Save Workflow</button>
+    </footer>
+  </div>
+</div>
+
+<!-- Modal Dialog for Adding a New Review Stage -->
+<div id="review-add-stage-modal" class="modal-overlay" hidden>
+  <div class="settings-dialog review-add-stage-dialog-box" role="dialog" aria-modal="true" aria-labelledby="add-stage-title">
+    <header class="settings-header">
+      <div class="settings-title-group">
+        <h2 id="add-stage-title">Add Review Stage</h2>
+      </div>
+      <div class="settings-header-actions">
+        <button id="add-stage-close" class="mini settings-close-btn" title="Close (Esc)">&#10005;</button>
+      </div>
+    </header>
+    <div class="review-config-body">
+      <div class="review-config-field">
+        <label>Stage Title</label>
+        <input type="text" id="add-stage-title-input" placeholder="e.g. Security & Permissions">
+      </div>
+      <div class="review-config-field">
+        <label>Review Question</label>
+        <input type="text" id="add-stage-q-input" placeholder="e.g. Does this PR introduce any auth or injection risks?">
+      </div>
+      <div class="review-config-field">
+        <label>Detailed AI Prompt</label>
+        <textarea rows="3" id="add-stage-prompt-input" placeholder="Detailed instructions for the AI reviewer..."></textarea>
+      </div>
+    </div>
+    <footer class="settings-foot">
+      <button id="add-stage-cancel" class="footer-btn">Cancel</button>
+      <button id="add-stage-submit" class="footer-btn pr-btn-merge">Add Stage</button>
+    </footer>
+  </div>
+</div>
+
+<!-- Modal Prompt Dialog for New File / New Folder -->
+<div id="input-modal" class="modal-overlay" hidden>
+  <div class="fs-modal-card">
+    <div class="fs-modal-header">
+      <h3 id="modal-title" class="fs-modal-title">New File</h3>
+      <button type="button" class="mini" id="modal-btn-close" onclick="document.getElementById('input-modal').hidden=true" title="Close (Esc)">&#10005;</button>
+    </div>
+    <div class="fs-modal-body">
+      <div id="modal-desc" class="fs-modal-desc">Enter relative path from project root:</div>
+      <input id="modal-input" class="fs-modal-input" type="text" spellcheck="false" autocomplete="off" />
+    </div>
+    <div class="fs-modal-footer">
+      <button id="modal-btn-cancel" class="footer-btn" type="button">Cancel</button>
+      <button id="modal-btn-ok" class="footer-btn primary" type="button">Create</button>
     </div>
   </div>
 </div>

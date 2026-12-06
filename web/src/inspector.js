@@ -10,13 +10,15 @@ import { displayPath, cancelSearch } from './search.js';
 import { groupHits, flashFind, canAskServer, lspCall, positionNow } from './lsp.js';
 
 export function firstInspectorTab() {
-  if ($('#tab-threads') && !$('#tab-threads').hidden) return 'threads';
   const first = Array.from($$('.inspector-tab')).find(b => !b.hidden);
-  return first?.dataset.itab || 'threads';
+  return first?.dataset.itab || 'refs';
 }
 
 export function showRightInspector(tab) {
+  document.body.classList.add('threads-hidden');
+  $('#btn-top-threads')?.classList.remove('active');
   document.body.classList.remove('right-hidden');
+  $('#btn-open-right')?.classList.add('active');
   setRightInspectorTab(tab || firstInspectorTab());
   layout();
   render();
@@ -25,6 +27,7 @@ export function showRightInspector(tab) {
 export function hideRightInspector() {
   cancelSearch();
   document.body.classList.add('right-hidden');
+  $('#btn-open-right')?.classList.remove('active');
   layout();
   render();
 }
@@ -36,8 +39,11 @@ export function setRightInspectorTab(tab) {
   $('#pane-right-symbols')?.classList.toggle('active', tab === 'symbols');
   $('#pane-right-calls')?.classList.toggle('active', tab === 'calls');
   $('#pane-right-search')?.classList.toggle('active', tab === 'search');
-  $('#pane-right-threads')?.classList.toggle('active', tab === 'threads');
-  if (tab === 'threads') emit('threads:shown');
+  $('#pane-right-tips')?.classList.toggle('active', tab === 'tips');
+  if (tab === 'tips') {
+    emit('tips:shown');
+    $('#tips-filter')?.focus();
+  }
   if (tab === 'symbols') {
     loadOutline();
     $('#right-symbols-filter')?.focus();
@@ -136,7 +142,13 @@ export function initInspector() {
   }));
 
   $('#btn-close-right')?.addEventListener('click', hideRightInspector);
-  $('#btn-open-right')?.addEventListener('click', () => showRightInspector());
+  $('#btn-open-right')?.addEventListener('click', () => {
+    if (document.body.classList.contains('right-hidden')) {
+      showRightInspector();
+    } else {
+      hideRightInspector();
+    }
+  });
 
   /* Right inspector resizer */
   (() => {
@@ -167,7 +179,7 @@ export function initInspector() {
   });
   $('#right-symbols-filter')?.addEventListener('input', drawOutline);
 
-  $('#right-refs-list')?.addEventListener('click', e => {
+  $('#right-refs-list')?.addEventListener('click', async e => {
     const t = e.target.closest('[data-toggle]');
     if (t) {
       const listEl = $('#right-refs-list');
@@ -183,7 +195,7 @@ export function initInspector() {
     if (r) {
       $$('#right-refs-list .rline.sel').forEach(x => x.classList.remove('sel'));
       r.classList.add('sel');
-      openFile(r.dataset.p, { line: +r.dataset.n });
+      await openFile(r.dataset.p, { line: +r.dataset.n });
       const targetEl = $('#right-ref-target');
       if (targetEl && targetEl.textContent) flashFind(targetEl.textContent);
     }

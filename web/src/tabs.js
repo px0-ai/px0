@@ -1,8 +1,8 @@
 // web/src/tabs.js
-import { $, esc, S, doc_, api, apiPost, apiPostJson, LH, CHUNK, withKeys } from './state.js';
+import { $, esc, S, doc_, api, apiPost, LH, CHUNK, withKeys } from './state.js';
 import { emit } from './bus.js';
 import { vp, sizer, rowsEl, editor } from './ui.js';
-import { render, layout, refineChunk } from './renderer.js';
+import { render, layout, refineChunk, getLH, lineTopY } from './renderer.js';
 import { updateStatus, setStatusNote, refreshMetrics } from './status.js';
 import { pushHistory } from './history.js';
 import { warmLSP } from './lsp.js';
@@ -15,6 +15,7 @@ import { clearSelectAll } from './selbar.js';
 import { syncPreview, previewing, previewLine } from './markdown.js';
 import { syncDiffView, layoutPref, diffScrollTop, setDiffMode, setSourceJumpHandler, setCommitStepHandler, scrollDiffToLine } from './diff.js';
 import { syncImageView } from './imageview.js';
+import { syncEditUI, editTextarea, updateGutter, centerEditLine } from './editview.js';
 
 // Recently closed files, newest last, for Alt+Shift+T.
 const closedTabs = [];
@@ -73,25 +74,32 @@ function openTabMenu(index, x, y) {
    puts the tab back on the working tree, which is what "open this file" means
    everywhere else in px0. */
 export async function openFile(path, opts = {}) {
-  const { line, push = true, col, view, soft = false, ref = '' } = opts;
+  const { line, push = true, col, view, soft = false, ref = '', base = '', turnFiles = null, turnLabel = '' } = opts;
   const prev = doc_();
   const wantsDiff = view === 'diff';
   const wantsSource = view === 'source';
 
   let idx = S.tabs.findIndex(t => t.path === path);
-  if (idx >= 0 && (S.tabs[idx].diffRef || '') !== ref) {
+  if (idx >= 0 && ((S.tabs[idx].diffRef || '') !== ref || (S.tabs[idx].diffBase || '') !== base)) {
     /* Same tab, different revision. Drop the cached diff and let loadGutter
        re-decide: the file may have a diff at the commit and none in the
        working tree, or the other way round, so neither diffAvailable nor
        diffMode survives the switch. */
     const t = S.tabs[idx];
     t.diffRef = ref;
+    t.diffBase = base;
+    t.turnFiles = turnFiles;
+    t.turnLabel = turnLabel;
     t.diffText = undefined;
     t.diffHunks = undefined;
     t.diffDismissed = false;
     t.diffMode = null;
     t.openedInDiffView = true;
     await loadGutter(t);
+    if (base) t.diffAvailable = true;
+  } else if (idx >= 0 && (turnFiles !== null || turnLabel !== '')) {
+    S.tabs[idx].turnFiles = turnFiles;
+    S.tabs[idx].turnLabel = turnLabel;
   }
   if (idx < 0) {
     let j;
@@ -103,7 +111,7 @@ export async function openFile(path, opts = {}) {
       return;
     }
     const isImg = !!j.image;
-    const hasDiff = !isImg && !!j.diffAvailable;
+    const hasDiff = !isImg && (!!j.diffAvailable || !!base);
 
     let initialDiffMode = null;
     let initialOpenedInDiff = false;
@@ -131,11 +139,15 @@ export async function openFile(path, opts = {}) {
       outline: null, gen: 0, markdown: !isImg && !!j.markdown, table: !isImg && !!j.table, isImage: isImg,
       deleted: !isImg && !!j.deleted,
       gutter: null,
+      diagnostics: (!isImg && j.diagnostics) || [],
       diffMode: initialDiffMode,
       diffAvailable: hasDiff,
       diffDismissed: initialDismissed,
       openedInDiffView: initialOpenedInDiff,
       diffRef: ref,
+      diffBase: base,
+      turnFiles,
+      turnLabel,
     };
     if (!isImg) {
       for (let i = 0; i < j.lines.length; i++) d.lines[j.start + i] = j.lines[i];
@@ -170,6 +182,13 @@ export async function openFile(path, opts = {}) {
     }
   }
 
+  // A diff was asked for on a file that is open for editing: show the diff.
+  // The unsaved text stays in editContent for when editing resumes.
+  if (d && d.isEditing && d.diffMode && wantsDiff) {
+    d.isEditing = false;
+    document.body.classList.remove('editing-file');
+  }
+
   $('#empty').hidden = true;
   syncImageView();
   syncPreview();
@@ -181,18 +200,18 @@ export async function openFile(path, opts = {}) {
   warmLSP(d);
   drawTabs(); drawCrumbs(); layout();
 
+  syncEditUI();
   if (line) {
     d.cur = line;
     if (d.diffMode) scrollDiffToLine(line);
     else centerLine(line);
-  } else if (!d.diffMode) {
+  } else if (!d.diffMode && !d.isEditing) {
     vp.scrollTop = d.scrollTop;
   }
   render();
   updateStatus();
-  if ($('#panel-outline')?.classList.contains('active')) loadOutline();
+  if ($('#pane-right-symbols')?.classList.contains('active')) loadOutline();
   if (push) pushHistory(path, line || d.cur);
-  saveWorkspaceState();
   emit('tab:activated', { doc: d, prevDoc: prev });
 }
 
@@ -246,7 +265,7 @@ export async function reloadOpenTabs({ onlyIfChanged = false } = {}) {
     activeDoc.scrollTop = vp.scrollTop;
     if (previewing(activeDoc)) {
       const mv = $('#mdview');
-      if (mv) activeDoc.mdScroll = mv.scrollTop;
+      if (mv && !mv.hidden) activeDoc.mdScroll = mv.scrollTop;
     }
   }
 
@@ -283,8 +302,17 @@ export async function reloadOpenTabs({ onlyIfChanged = false } = {}) {
     }
 
     const keep = tgt.oldDoc;
-    const hasDiff = !!j.diffAvailable;
-    if (onlyIfChanged && keep.size === j.size && keep.total === j.total &&
+    const hasDiff = !!j.diffAvailable || !!keep.diffBase;
+    let linesSame = true;
+    if (keep.lines && j.lines) {
+      for (let k = 0; k < j.lines.length; k++) {
+        if (keep.lines[tgt.start + k] !== j.lines[k]) { linesSame = false; break; }
+      }
+    }
+    const diagCount = (j.diagnostics || []).length;
+    const keepDiagCount = (keep.diagnostics || []).length;
+    if (onlyIfChanged && linesSame && diagCount === keepDiagCount &&
+        keep.size === j.size && keep.total === j.total &&
         !!keep.diffAvailable === hasDiff && !!keep.deleted === !!j.deleted) continue;
     anyChanged = true;
     const newCur = Math.max(1, Math.min(keep.cur || 1, j.total || 1));
@@ -314,7 +342,9 @@ export async function reloadOpenTabs({ onlyIfChanged = false } = {}) {
       table: !!j.table,
       deleted: !!j.deleted,
       mdScroll: keep.mdScroll || 0,
+      mdLine: keep.mdLine || 0,
       gutter: null,
+      diagnostics: j.diagnostics || [],
       diffMode,
       diffAvailable: hasDiff,
       diffDismissed: !!keep.diffDismissed || (!keep.diffMode && !j.deleted),
@@ -323,6 +353,12 @@ export async function reloadOpenTabs({ onlyIfChanged = false } = {}) {
       prCollapsed: keep.prCollapsed,
       youCollapsed: keep.youCollapsed,
       diffRef: tgt.ref,
+      diffBase: keep.diffBase || '',
+      turnFiles: keep.turnFiles || null,
+      turnLabel: keep.turnLabel || '',
+      isEditing: !!keep.isEditing,
+      dirty: !!keep.dirty,
+      editContent: keep.editContent,
     };
 
     for (let k = 0; k < j.lines.length; k++) {
@@ -351,19 +387,24 @@ export async function reloadOpenTabs({ onlyIfChanged = false } = {}) {
     layout();
     vp.scrollTop = d.scrollTop;
     render();
-    if ($('#panel-outline')?.classList.contains('active')) loadOutline();
+    if ($('#pane-right-symbols')?.classList.contains('active')) loadOutline();
   }
 
   drawTabs();
   drawCrumbs();
   updateStatus();
-  saveWorkspaceState();
   if (d) emit('tab:activated', { doc: d });
 }
 
 export function centerLine(n) {
+  const d = doc_();
+  if (d?.isEditing) {
+    centerEditLine(n);
+    return;
+  }
   if (previewing()) { previewLine(n); return; }
-  const y = (n - 1) * LH - Math.max(0, vp.clientHeight / 2 - LH * 2);
+  const lh = getLH();
+  const y = lineTopY(n) - Math.max(0, vp.clientHeight / 2 - lh * 2);
   vp.scrollTop = Math.max(0, y);
 }
 
@@ -387,8 +428,20 @@ export function closeTab(i) {
   closeTabs([i]);
 }
 
+export function closeAllTabs() {
+  if (!S.tabs.length) return;
+  closeTabs(S.tabs.map((_, idx) => idx));
+}
+
 function closeTabs(indices) {
   if (!indices.length) return;
+  const dirtyTabs = indices.map(i => S.tabs[i]).filter(t => t?.dirty);
+  if (dirtyTabs.length > 0) {
+    const names = dirtyTabs.map(t => t.name).join(', ');
+    if (!confirm(`You have unsaved changes in ${names}. Close anyway and discard changes?`)) {
+      return;
+    }
+  }
   // Descending indices stay valid as tabs are removed.
   indices.sort((a, b) => b - a);
   closeTabMenu();
@@ -407,6 +460,9 @@ function closeTabs(indices) {
     }
     // Release large arrays to assist garbage collection
     closed.lines = null;
+    closed._wrap = null;
+    closed._lineCols = null;
+    closed._colsChunks?.clear?.();
     closed.chunks?.clear?.();
     closed.pending?.clear?.();
     closed.refining?.clear?.();
@@ -426,10 +482,10 @@ function closeTabs(indices) {
     syncImageView();
     syncPreview();
     syncDiffView();
+    syncEditUI();
     rowsEl.innerHTML = ''; sizer.style.height = '0px';
     $('#empty').hidden = false; drawCrumbs();
     drawTabs(); updateStatus();
-    saveWorkspaceState();
     for (const event of closedEvents) emit('tab:closed', event);
     emit('tabs:cleared');
     return;
@@ -438,9 +494,13 @@ function closeTabs(indices) {
   syncImageView();
   syncPreview();
   syncDiffView();
+  syncEditUI();
+  if (d && d.isEditing && editTextarea) {
+    editTextarea.value = d.editContent || '';
+    updateGutter();
+  }
   drawTabs(); drawCrumbs(); layout();
   vp.scrollTop = d.scrollTop; render(); updateStatus();
-  saveWorkspaceState();
   for (const event of closedEvents) emit('tab:closed', event);
   if (d) emit('tab:activated', { doc: d });
 }
@@ -462,20 +522,24 @@ export async function reopenClosedTab() {
 // commit and close the one stepped away from, so stepping swaps a tab in place
 // rather than leaving one open per file.
 async function stepCommitFile(from, file) {
-  const ref = from.diffRef;
-  await openFile(file.path, { ref, view: 'diff' });
+  const ref = from.diffRef || '';
+  const base = from.diffBase || '';
+  const turnFiles = from.turnFiles || null;
+  const turnLabel = from.turnLabel || '';
+  await openFile(file.path, { ref, base, turnFiles, turnLabel, view: 'diff' });
   const i = S.tabs.indexOf(from);
-  if (i >= 0 && from !== doc_() && from.diffRef === ref) closeTab(i);
+  if (i >= 0 && from !== doc_() && (from.diffRef || '') === ref) closeTab(i);
 }
 
 export function drawTabs() {
   $('#tabs').innerHTML = S.tabs.map((t, i) =>
-    '<div class="tab' + (i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + '" data-i="' + i +
+    '<div class="tab' + (i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
     '" title="' + esc(t.path) + (t.diffRef ? ' — in commit ' + esc(t.diffRef.slice(0, 7)) : '') + '">' +
     (t.isImage ? '<svg class="tab-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="5.5" cy="5.5" r="1.5"/><path d="M14 10l-3.5-3.5L3 14"/></svg>' : '') +
     '<span class="tn">' + esc(t.name) + '</span>' +
     // Pinned to a commit: the tab is not the working tree, and it should say so.
     (t.diffRef ? '<span class="tab-ref">@' + esc(t.diffRef.slice(0, 7)) + '</span>' : '') +
+    (t.dirty ? '<span class="tab-dirty-dot" title="Unsaved changes">●</span>' : '') +
     '<span class="x" data-close="' + i + '" title="' + withKeys('Close tab ({Alt+W})') + '"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6"/></svg></span></div>').join('');
   const act = $('#tabs .tab.active');
   if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -485,12 +549,22 @@ export function switchTab(i) {
   if (i === S.active || !S.tabs[i]) return;
   clearLink();
   const prev = doc_();
-  if (prev) prev.scrollTop = vp.scrollTop;
+  if (prev) {
+    prev.scrollTop = vp.scrollTop;
+    if (prev.isEditing && editTextarea) {
+      prev.editContent = editTextarea.value;
+    }
+  }
   S.active = i;
   const curDoc = S.tabs[i];
   syncImageView();
   syncPreview();
   syncDiffView();
+  syncEditUI();
+  if (curDoc.isEditing && editTextarea) {
+    editTextarea.value = curDoc.editContent || '';
+    updateGutter();
+  }
   clearFind();
   clearSelectAll();
   S.at = null;
@@ -501,37 +575,9 @@ export function switchTab(i) {
   drawTabs(); drawCrumbs(); layout();
   vp.scrollTop = S.tabs[i].scrollTop;
   render(); updateStatus();
-  if ($('#panel-outline')?.classList.contains('active')) loadOutline();
+  if ($('#pane-right-symbols')?.classList.contains('active')) loadOutline();
   pushHistory(S.tabs[i].path, S.tabs[i].cur);
-  saveWorkspaceState();
   emit('tab:activated', { doc: S.tabs[i], prevDoc: prev });
-}
-
-let saveSessionTimer = null;
-export function saveWorkspaceState() {
-  if (saveSessionTimer) clearTimeout(saveSessionTimer);
-  saveSessionTimer = setTimeout(async () => {
-    try {
-      const tabs = S.tabs.map(t => ({ path: t.path, ref: t.diffRef || '' }));
-      await apiPostJson('/api/session', { tabs, active: S.active });
-    } catch {}
-  }, 200);
-}
-
-export async function restoreWorkspaceTabs() {
-  try {
-    const session = await api('/api/session');
-    if (!session || !Array.isArray(session.tabs) || session.tabs.length === 0) return false;
-    for (const t of session.tabs) {
-      if (t.path) await openFile(t.path, { push: false, ref: t.ref || '' });
-    }
-    if (typeof session.active === 'number' && session.active >= 0 && session.active < S.tabs.length) {
-      switchTab(session.active);
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function drawCrumbs() {
@@ -594,4 +640,10 @@ export function initTabs() {
       if (c) { showPanel('files'); revealDir(c.dataset.dir); }
     });
   }
+  window.addEventListener('beforeunload', e => {
+    if (S.tabs.some(t => t.dirty)) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 }

@@ -79,7 +79,7 @@ export function applyAgentMeta() {
   }
   for (const picker of extraPickers) updateSessionMeta(picker);
   syncBatchMeta();
-  syncGitPanelMeta();
+  syncGitPanelHarnessMeta();
 }
 
 function updateSessionMeta(session) {
@@ -197,7 +197,7 @@ function syncBatchMeta() {
 // Harness/model pickers for the sidebar git panel's "Generate" commit
 // message action -- same global selection as every other harness picker,
 // just a second view onto it (see syncBatchMeta above).
-function syncGitPanelMeta() {
+function syncGitPanelHarnessMeta() {
   if (!gitHarness || !gitModel) return;
   const ready = installed();
   const currentHarness = chosen();
@@ -327,6 +327,54 @@ export function openAgentEdit(info) {
     showCompose(session);
   } else {
     showPicker(session);
+  }
+}
+
+// queueAgentFix opens (or queues) a pre-filled AI edit anchored at path:l1-l2
+// from Review comments or AI Audit findings. When applyNow is true it starts
+// an edit thread immediately; otherwise it queues the fix into the Batch bar.
+export function queueAgentFix({ path, l1, l2, instruction, applyNow = false } = {}) {
+  if (!path) return;
+  const start = Math.max(1, Number(l1) || 1);
+  const end = Math.max(start, Number(l2) || start);
+  const info = { path, l1: start, l2: end };
+
+  for (const s of sessions.values()) {
+    if (rangesOverlap(s.target, info)) {
+      emit('threads:reveal');
+      if (instruction && !s.input.value.trim()) s.input.value = instruction;
+      if (applyNow && !s.timer && !s.jobId) {
+        submit(s);
+      } else {
+        showToast('Batch', 'An edit is already open on ' + targetRef(s.target));
+      }
+      return;
+    }
+  }
+
+  emit('threads:reveal');
+  const session = createSession(info);
+  sessions.set(session.id, session);
+  syncAgentTargets();
+  applyAgentMeta();
+  syncBoxVisibility();
+
+  const text = (instruction || '').trim();
+  if (text) session.input.value = text;
+
+  const hasHarness = !!(chosen() && installed().some(h => h.name === chosen()));
+  if (!hasHarness) {
+    showPicker(session);
+    return;
+  }
+
+  showCompose(session);
+  if (!text) return;
+  if (applyNow) {
+    submit(session);
+  } else {
+    queueComment(session);
+    showToast('Fix Batch', `Queued fix for ${path}:${start}`, 2000);
   }
 }
 
@@ -744,6 +792,8 @@ async function tick(session) {
       refreshStatusNote();
       return;
     }
+    session.jobId = null;
+    session.elapsed = '';
     setBusy(session, false);
     resetHint(session);
     syncBatchBar();
@@ -879,6 +929,10 @@ async function tickBatch(targets) {
       refreshStatusNote();
       return;
     }
+    batchJobId = null;
+    batchThreadId = '';
+    batchElapsed = '';
+    activeBatchTargets = null;
     setBatchBusy(false);
     for (const t of targets) {
       setBusy(t.session, false);
@@ -1003,10 +1057,13 @@ function refreshStatusNote() {
 }
 
 async function finish(session, j) {
+  session.jobId = null;
+  session.elapsed = '';
   const editTarget = session.target;
   if (j.error) {
     setBusy(session, false);
     resetHint(session);
+    syncBatchBar();
     showErr(session, (j.harness || 'agent') + ': ' + j.error, [
       ['stderr', (j.stderr || '').trim()],
       ['stdout', (j.stdout || j.log || '').trim()],
