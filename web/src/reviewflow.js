@@ -6,7 +6,8 @@ import { layout } from './renderer.js';
 import { thrMd } from './thread.js';
 import { onStream, setStreamTopic, watchThread } from './stream.js';
 import { initReviewWalkthrough, loadReviewWalkthrough, setWalkthroughHooks, refreshOverviewAuditCards } from './reviewwalkthrough.js';
-import { initCodeUnderstanding, loadCodeUnderstanding, disconnectUnderstandingStream, setUnderstandingHooks } from './understanding.js';
+import { initCodeUnderstanding, loadCodeUnderstanding, disconnectUnderstandingStream, setUnderstandingHooks, queueUnderstandingTarget } from './understanding.js';
+import { setUnderstandHandler } from './selbar.js';
 import { queueAgentFix } from './agent.js';
 
 let currentMode = 'code'; // 'code' | 'review' | 'understanding'
@@ -334,6 +335,22 @@ export function initReviewFlow() {
       if (path) openFile(path, { line: line || 1 });
     },
     openReview: () => setMode('review')
+  });
+
+  setUnderstandHandler((info) => {
+    if (!info?.path) return;
+    queueUnderstandingTarget({
+      path: info.path,
+      mode: info.l1 && info.l2 ? 'selection' : 'file',
+      startLine: info.l1 || 0,
+      endLine: info.l2 || 0,
+      force: false
+    });
+    if (currentMode === 'understanding') {
+      loadCodeUnderstanding(false);
+    } else {
+      setMode('understanding');
+    }
   });
 
   initReviewWalkthrough();

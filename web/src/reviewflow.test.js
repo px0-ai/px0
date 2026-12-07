@@ -237,3 +237,31 @@ test('detects stale analysis when commit SHA changes', () => {
   assert.equal(isRunStale({ stale: true, staleReason: 'Custom stale reason' }), true);
   assert.equal(getStaleReason({ stale: true, staleReason: 'Custom stale reason' }), 'Custom stale reason');
 });
+
+test('parses ape-write-pseudocode lines with line anchors and diff tags', async () => {
+  const { extractCleanPseudocodeText, parsePseudocodeLines } = await import('./understanding.js');
+  const raw = [
+    '```python',
+    'def lsm_write(key, value):  # L10-L24',
+    '    # input:  key and value to store',
+    '    memtable.append(key, value)  # [+] L12-L14',
+    '    if memtable.exceeds_threshold():  # [~] L16',
+    '        memtable.flush_to_disk()  # L17-L22',
+    '```'
+  ].join('\n');
+
+  const clean = extractCleanPseudocodeText(raw);
+  assert.ok(clean.startsWith('def lsm_write(key, value):'));
+  const lines = parsePseudocodeLines(raw);
+  assert.equal(lines.length, 5);
+  assert.equal(lines[0].isDef, true);
+  assert.equal(lines[0].startLine, 10);
+  assert.equal(lines[0].endLine, 24);
+  assert.equal(lines[2].diffTag, '+');
+  assert.equal(lines[2].startLine, 12);
+  assert.equal(lines[2].endLine, 14);
+  assert.equal(lines[2].code.trim(), 'memtable.append(key, value)');
+  assert.equal(lines[3].diffTag, '~');
+  assert.equal(lines[3].startLine, 16);
+  assert.equal(lines[3].endLine, 16);
+});

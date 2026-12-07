@@ -2,12 +2,17 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"px0/internal/render"
 )
@@ -656,4 +661,280 @@ func (s *Server) handleCodeUnderstanding(w http.ResponseWriter, r *http.Request)
 		ReadingPath: readingPath,
 		Changed:     changedDetails,
 	})
+}
+
+// pseudocodeCache is a small bounded in-memory cache for generated pseudocode,
+// keyed by (path, mode, line range, content hash) so switching tabs or
+// revisiting files in Code Understanding is instant.
+type pseudocodeCache struct {
+	mu      sync.RWMutex
+	entries map[string]string
+	order   []string
+	max     int
+}
+
+func newPseudocodeCache(max int) *pseudocodeCache {
+	if max <= 0 {
+		max = 64
+	}
+	return &pseudocodeCache{
+		entries: make(map[string]string, max),
+		max:     max,
+	}
+}
+
+func (c *pseudocodeCache) Get(key string) (string, bool) {
+	if c == nil || key == "" {
+		return "", false
+	}
+	c.mu.RLock()
+	v, ok := c.entries[key]
+	c.mu.RUnlock()
+	return v, ok
+}
+
+func (c *pseudocodeCache) Set(key, val string) {
+	if c == nil || key == "" || strings.TrimSpace(val) == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; !exists {
+		if len(c.order) >= c.max {
+			evict := c.order[0]
+			c.order = c.order[1:]
+			delete(c.entries, evict)
+		}
+		c.order = append(c.order, key)
+	}
+	c.entries[key] = val
+}
+
+const pseudocodeMaxLines = 600
+const pseudocodeMaxBytes = 32 << 10
+
+func numberLinesForPrompt(raw string, startLine, endLine int) (string, int, int, bool) {
+	all := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	if len(all) > 0 && all[len(all)-1] == "" {
+		all = all[:len(all)-1]
+	}
+	if len(all) == 0 {
+		return "", 1, 1, false
+	}
+	s := startLine
+	if s < 1 {
+		s = 1
+	}
+	if s > len(all) {
+		s = len(all)
+	}
+	e := endLine
+	if e < s || e > len(all) {
+		e = len(all)
+	}
+	var b strings.Builder
+	truncated := false
+	written := 0
+	for ln := s; ln <= e; ln++ {
+		if written >= pseudocodeMaxLines || b.Len() >= pseudocodeMaxBytes {
+			truncated = true
+			e = ln - 1
+			break
+		}
+		fmt.Fprintf(&b, "%4d | %s\n", ln, all[ln-1])
+		written++
+	}
+	return b.String(), s, e, truncated
+}
+
+func buildPseudocodePrompt(rel, mode string, startLine, endLine int, payload string, truncated bool) string {
+	var b strings.Builder
+	b.WriteString("Explain the code below as crisp pseudocode following these strict rules:\n\n")
+	b.WriteString("STYLE RULES (ape-write-pseudocode):\n")
+	b.WriteString("1. Every function or logical block has exactly three parts: signature, input/output comments, and body:\n")
+	b.WriteString("   def function_name(param1, param2):  # L<start>-L<end>\n")
+	b.WriteString("       # input:  <what each param represents>\n")
+	b.WriteString("       # output: <what the function returns or produces>\n")
+	b.WriteString("       <body>\n")
+	b.WriteString("2. Each body line MUST be a pythonic, non-functional call (`object.verb(args)` or `verb(args)`) that names the operation and its operands -- NEVER English prose sentences.\n")
+	b.WriteString("3. One idea per line. No type annotations, no language-specific APIs, no mutex/error-checking/logging boilerplate unless that is the core logic.\n")
+	b.WriteString("4. Use `if`, `elif`, `else`, `for`, `while`, `return` sparingly with code-like conditions (e.g. `if memtable.exceeds_threshold():`).\n")
+	b.WriteString("5. LINE ANCHORS: Append `# L<start>-L<end>` (or `# L<line>`) at the end of every `def` header and every body step, referencing the exact 1-based line numbers from the code below.\n")
+	if mode == "diff" {
+		b.WriteString("6. DIFF MODE: Focus ONLY on the functions and logic changed in this diff. Tag changed steps with:\n")
+		b.WriteString("   - `# [+] L<line>` for added logic\n")
+		b.WriteString("   - `# [-] L<old_line>` for removed logic\n")
+		b.WriteString("   - `# [~] L<start>-L<end>` for modified logic\n")
+		b.WriteString("   Use new-file line numbers for `+` / `~` / unchanged context, and old-file line numbers for `-`.\n")
+	} else {
+		b.WriteString("6. If the file is purely declarative (config, types, CSS, HTML), summarize its structure cleanly inside one or two `def <role>():` blocks using the same call style.\n")
+	}
+	b.WriteString("7. Output ONLY a single fenced ```python code block with the pseudocode. No preamble, no explanation outside the code block.\n\n")
+
+	switch mode {
+	case "diff":
+		fmt.Fprintf(&b, "TARGET: Diff of `%s`\n", rel)
+		if truncated {
+			b.WriteString("(Diff truncated for brevity.)\n")
+		}
+		b.WriteString("\n```diff\n")
+		b.WriteString(payload)
+		if !strings.HasSuffix(payload, "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteString("```\n")
+	case "selection":
+		fmt.Fprintf(&b, "TARGET: Selected lines L%d-L%d of `%s`\n\n```text\n", startLine, endLine, rel)
+		b.WriteString(payload)
+		b.WriteString("```\n")
+	default:
+		fmt.Fprintf(&b, "TARGET: File `%s` (lines L%d-L%d)\n", rel, startLine, endLine)
+		if truncated {
+			b.WriteString("(File truncated to first 600 lines.)\n")
+		}
+		b.WriteString("\n```text\n")
+		b.WriteString(payload)
+		b.WriteString("```\n")
+	}
+	return b.String()
+}
+
+func pseudocodeCacheKey(rel, mode string, startLine, endLine int, payload string) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "v1|%s|%s|%d|%d|", rel, mode, startLine, endLine)
+	h.Write([]byte(payload))
+	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// handleUnderstandingPseudocode generates (or serves from cache) an
+// ape-write-pseudocode explanation for a file, selection, or diff.
+func (s *Server) handleUnderstandingPseudocode(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) {
+		return
+	}
+	var body struct {
+		Path      string `json:"path"`
+		Mode      string `json:"mode"` // "file" | "diff" | "selection"
+		StartLine int    `json:"startLine"`
+		EndLine   int    `json:"endLine"`
+		Force     bool   `json:"force"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	abs, rel, ok := s.resolvePath(body.Path)
+	if !ok {
+		fail(w, http.StatusBadRequest, "bad path")
+		return
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(body.Mode))
+	if mode != "diff" && mode != "selection" {
+		mode = "file"
+	}
+
+	root := s.ix.Root()
+	var payload string
+	var truncated bool
+	startLine, endLine := body.StartLine, body.EndLine
+
+	if mode == "diff" {
+		diffBase := s.getDiffBase()
+		prHeadSHA := s.getPRHeadSHA()
+		diff := ""
+		if s.pr != nil && prHeadSHA != "" {
+			diff = gitDiffBetween(root, rel, diffBase, prHeadSHA)
+		}
+		if diff == "" {
+			diff = gitDiffAgainst(root, rel, diffBase)
+		}
+		if strings.TrimSpace(diff) == "" {
+			// Fall back cleanly to full-file pseudocode when there is no diff.
+			mode = "file"
+		} else {
+			if len(diff) > pseudocodeMaxBytes {
+				diff = diff[:pseudocodeMaxBytes]
+				truncated = true
+			}
+			payload = diff
+			startLine, endLine = 0, 0
+		}
+	}
+
+	if mode != "diff" {
+		rawBytes, err := os.ReadFile(abs)
+		if err != nil {
+			fail(w, http.StatusNotFound, err.Error())
+			return
+		}
+		if mode == "file" {
+			startLine, endLine = 1, 0
+		}
+		payload, startLine, endLine, truncated = numberLinesForPrompt(string(rawBytes), startLine, endLine)
+		if strings.TrimSpace(payload) == "" {
+			fail(w, http.StatusBadRequest, "file is empty")
+			return
+		}
+	}
+
+	cacheKey := pseudocodeCacheKey(rel, mode, startLine, endLine, payload)
+	if !body.Force {
+		if cached, hit := s.pseudoCache.Get(cacheKey); hit {
+			writeJSON(w, map[string]any{
+				"cached":     true,
+				"cacheKey":   cacheKey,
+				"path":       rel,
+				"mode":       mode,
+				"startLine":  startLine,
+				"endLine":    endLine,
+				"pseudocode": cached,
+			})
+			return
+		}
+	}
+
+	if !s.threadsOrFail(w) {
+		return
+	}
+
+	prompt := buildPseudocodePrompt(rel, mode, startLine, endLine, payload, truncated)
+	scope := ""
+	if mode == "diff" && s.pr != nil {
+		scope = "pr"
+	}
+	t, err := s.threads.Create(abs, rel, startLine, endLine, prompt, scope)
+	if err != nil {
+		fail(w, threadStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{
+		"cached":    false,
+		"cacheKey":  cacheKey,
+		"path":      rel,
+		"mode":      mode,
+		"startLine": startLine,
+		"endLine":   endLine,
+		"thread":    t,
+	})
+}
+
+// handleUnderstandingPseudocodeCache saves a completed pseudocode explanation
+// into the server's in-memory cache so revisiting the file is instant.
+func (s *Server) handleUnderstandingPseudocodeCache(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) {
+		return
+	}
+	var body struct {
+		CacheKey   string `json:"cacheKey"`
+		Pseudocode string `json:"pseudocode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if body.CacheKey != "" && strings.TrimSpace(body.Pseudocode) != "" {
+		s.pseudoCache.Set(body.CacheKey, body.Pseudocode)
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }

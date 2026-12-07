@@ -84,7 +84,8 @@ type Server struct {
 
 	workbenchURL string // the workbench's base path, when this px0 is one of its workspaces
 
-	reviewFlow *ReviewWorkflowManager
+	reviewFlow  *ReviewWorkflowManager
+	pseudoCache *pseudocodeCache
 
 	lastReq atomic.Int64 // unix nanos of the most recent request
 
@@ -235,6 +236,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/review-workflow/finding/dismiss"), s.handleReviewFindingDismiss)
 	s.mux.HandleFunc(s.routePath("/api/review/walkthrough"), s.handleReviewWalkthrough)
 	s.mux.HandleFunc(s.routePath("/api/understanding"), s.handleCodeUnderstanding)
+	s.mux.HandleFunc(s.routePath("/api/understanding/pseudocode"), s.handleUnderstandingPseudocode)
+	s.mux.HandleFunc(s.routePath("/api/understanding/pseudocode/cache"), s.handleUnderstandingPseudocodeCache)
 	s.mux.HandleFunc(s.routePath("/api/settings"), s.handleSettings)
 	s.mux.HandleFunc(s.routePath("/api/pr/meta"), s.handlePRMeta)
 	s.mux.HandleFunc(s.routePath("/api/pr/comments"), s.handlePRComments)
@@ -266,6 +269,7 @@ func NewServer(ix *Index, lsp *lspManager, basePaths ...string) *Server {
 	s.gitWatcher = NewGitWatcher(ix)
 	s.gitWatcher.Start(context.Background())
 	s.reviewFlow = newReviewWorkflowManager(s)
+	s.pseudoCache = newPseudocodeCache(64)
 	s.registerRoutes()
 	s.lastReq.Store(time.Now().UnixNano())
 	go s.scavenge()

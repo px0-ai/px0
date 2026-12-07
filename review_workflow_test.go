@@ -844,6 +844,60 @@ func TestHandleCodeUnderstanding(t *testing.T) {
 	}
 }
 
+func TestUnderstandingPseudocodeCacheAndPrompt(t *testing.T) {
+	dir := t.TempDir()
+	src := "package main\n\nfunc add(a, b int) int {\n\treturn a + b\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "math.go"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ix := NewIndex(dir)
+	ix.Build()
+	s := &Server{ix: ix, pseudoCache: newPseudocodeCache(2)}
+
+	// Verify line numbering & prompt rules
+	numbered, sl, el, trunc := numberLinesForPrompt(src, 1, 0)
+	if sl != 1 || el != 5 || trunc || !strings.Contains(numbered, "3 | func add") {
+		t.Fatalf("unexpected numbered lines: sl=%d el=%d trunc=%v\n%s", sl, el, trunc, numbered)
+	}
+	prompt := buildPseudocodePrompt("math.go", "file", sl, el, numbered, false)
+	if !strings.Contains(prompt, "ape-write-pseudocode") || !strings.Contains(prompt, "# L<start>-L<end>") {
+		t.Fatalf("expected ape-write-pseudocode rules and line anchor instructions in prompt")
+	}
+
+	// Verify cache store + hit via HTTP handlers
+	key := pseudocodeCacheKey("math.go", "file", sl, el, numbered)
+	pseudoSample := "```python\ndef add(a, b):  # L3-L5\n    return sum(a, b)  # L4\n```"
+	savePayload, _ := json.Marshal(map[string]string{"cacheKey": key, "pseudocode": pseudoSample})
+	saveReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/understanding/pseudocode/cache", strings.NewReader(string(savePayload)))
+	saveReq.RemoteAddr = "127.0.0.1:12345"
+	saveReq.Header.Set("Origin", "http://127.0.0.1")
+	saveRec := httptest.NewRecorder()
+	s.handleUnderstandingPseudocodeCache(saveRec, saveReq)
+	if saveRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 saving cache, got %d: %s", saveRec.Code, saveRec.Body.String())
+	}
+
+	getReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/understanding/pseudocode", strings.NewReader(`{"path":"math.go","mode":"file"}`))
+	getReq.RemoteAddr = "127.0.0.1:12345"
+	getReq.Header.Set("Origin", "http://127.0.0.1")
+	getRec := httptest.NewRecorder()
+	s.handleUnderstandingPseudocode(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on cached pseudocode, got %d: %s", getRec.Code, getRec.Body.String())
+	}
+	var out struct {
+		Cached     bool   `json:"cached"`
+		CacheKey   string `json:"cacheKey"`
+		Pseudocode string `json:"pseudocode"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if !out.Cached || out.CacheKey != key || !strings.Contains(out.Pseudocode, "def add(a, b):") {
+		t.Fatalf("unexpected cached response: %+v", out)
+	}
+}
+
 func TestExtractFindingsFromReplyAndDismiss(t *testing.T) {
 	replyJSON := "Analysis complete.\n```px0-findings\n" +
 		`[{"severity":"blocker","path":"server.go","line":42,"title":"Missing nil check","body":"s.pr can be nil","suggestedFix":"Guard s.pr before dereferencing"}]` +

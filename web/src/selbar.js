@@ -25,6 +25,7 @@ export const SEL_KEYS = {
   KeyE: 'agent-edit',
   KeyR: 'review-comment',
   KeyT: 'thread',
+  KeyP: 'understand',
   KeyM: 'copy-markdown',
   KeyS: 'copy-source',
 };
@@ -46,6 +47,10 @@ export function setReviewHandler(fn) { reviewHandler = fn; }
 // Read-only accessor so the diff gutter's pencil (linecomment.js) can offer
 // "Add Review Comment" directly, without duplicating the registration.
 export function getReviewHandler() { return reviewHandler; }
+
+/* One-way registration for Code Understanding pseudocode view (understanding.js). */
+let understandHandler = null;
+export function setUnderstandHandler(fn) { understandHandler = fn; }
 
 let current = null;   // the selection the bar is showing, or null when it is not
 let pinnedInfo = null; // the line a gutter button opened the menu for; independent of any text selection
@@ -376,6 +381,9 @@ export function runSelectionAction(act, triggerBtn = null, override = null) {
   } else if (act === 'review-comment') {
     if (!reviewHandler) return false;
     reviewHandler(target);
+  } else if (act === 'understand') {
+    if (!understandHandler) return false;
+    understandHandler(target);
   } else if (act === 'usages') {
     findReferences(text.split(/\s+/)[0] || text);
   } else {
@@ -405,6 +413,7 @@ export function openLineMenu(info, x, y) {
 // Exported so pr.js can append "Add Review Comment" in a PR review session
 // without selbar needing to know PR review exists.
 export const SEL_MENU_ITEMS = [
+  { sel: 'understand', label: 'Explain as Pseudocode', keys: 'Alt+P', forCode: true },
   { sel: 'thread', label: 'Start Agent Thread', keys: 'Alt+T' },
   { sel: 'agent-edit', label: 'Edit Inline', keys: 'Alt+E' },
   { sel: 'copy-source', label: 'Copy Source', keys: 'Mod+C', forCode: true },

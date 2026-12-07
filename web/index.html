@@ -502,26 +502,73 @@
       </div>
     </div>
 
-    <!-- Code Understanding Mode Workspace -->
+    <!-- Code Understanding Mode Workspace: Split Code / Diff <-> Pseudocode -->
     <div id="understanding-view" class="understanding-view" hidden>
       <header class="cu-header">
         <div class="cu-header-left">
+          <button type="button" id="cu-toggle-rail" class="mini rv-icon-btn" title="Toggle files panel" aria-label="Toggle files panel">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
           <span class="cu-title">Code Understanding</span>
-          <span id="cu-scope-subtitle" class="cu-subtitle">Explore how this codebase fits together</span>
+          <span id="cu-active-path" class="cu-active-path" title="">Select a file</span>
+          <span id="cu-selection-badge" class="cu-selection-badge" hidden></span>
+          <button type="button" id="cu-open-in-code" class="cu-header-btn" title="Open this file in Code mode" hidden>
+            <span>Open in Code</span>
+          </button>
         </div>
         <div class="cu-header-right">
-          <div class="rv-lens-switch" role="group" aria-label="Understanding scope">
-            <button type="button" class="cu-scope-btn active" data-cu-scope="codebase" title="Understand the whole codebase">Whole Codebase</button>
-            <button type="button" class="cu-scope-btn" data-cu-scope="changes" title="Understand current PR or local changes">PR / Changes</button>
+          <div id="cu-view-switch" class="rv-lens-switch" role="group" aria-label="Code view mode" hidden>
+            <button type="button" class="cu-mode-btn" data-cu-mode="diff" title="Show PR or git diff on the left with diff-aware pseudocode">Diff</button>
+            <button type="button" class="cu-mode-btn active" data-cu-mode="file" title="Show full file on the left with full pseudocode">Full File</button>
           </div>
-          <button type="button" id="btn-refresh-understanding" class="mini rv-icon-btn" title="Refresh code map" aria-label="Refresh code map">
+          <button type="button" id="cu-copy-pseudo" class="cu-header-btn" title="Copy pseudocode to clipboard" hidden>
+            <span>Copy Pseudocode</span>
+          </button>
+          <button type="button" id="btn-refresh-understanding" class="mini rv-icon-btn" title="Regenerate pseudocode" aria-label="Regenerate pseudocode">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
         </div>
       </header>
-      <div id="cu-body" class="cu-body">
-        <div id="cu-content" class="cu-content">
-          <div class="review-empty-state"><div class="review-spinner"></div><p>Mapping codebase...</p></div>
+      <div id="cu-workspace" class="cu-workspace">
+        <aside id="cu-file-rail" class="cu-file-rail">
+          <div class="cu-rail-search">
+            <input type="text" id="cu-file-filter" class="cu-file-filter" placeholder="Filter files..." autocomplete="off" spellcheck="false">
+          </div>
+          <div id="cu-file-list" class="cu-file-list"></div>
+        </aside>
+        <div id="cu-main" class="cu-main">
+          <div id="cu-empty" class="cu-empty" hidden></div>
+          <div id="cu-split" class="cu-split" hidden>
+            <section class="cu-pane cu-code-pane" id="cu-code-pane">
+              <div class="cu-pane-head">
+                <div class="cu-pane-head-left">
+                  <span id="cu-code-pane-title" class="cu-pane-title">Code</span>
+                  <span id="cu-code-pane-meta" class="cu-pane-meta"></span>
+                </div>
+                <div class="cu-pane-head-right">
+                  <button type="button" id="cu-clear-selection" class="cu-mini-pill" hidden title="Switch from selection to full file">Show full file</button>
+                </div>
+              </div>
+              <div id="cu-code-body" class="cu-code-body"></div>
+            </section>
+            <div id="cu-split-resizer" class="cu-split-resizer" title="Drag to resize panes"></div>
+            <section class="cu-pane cu-pseudo-pane" id="cu-pseudo-pane">
+              <div class="cu-pane-head">
+                <div class="cu-pane-head-left">
+                  <span class="cu-pane-title">Pseudocode</span>
+                  <span id="cu-pseudo-status" class="cu-pseudo-status"></span>
+                </div>
+                <div class="cu-pane-head-right">
+                  <span class="cu-pane-hint">Click any line to highlight source</span>
+                </div>
+              </div>
+              <div id="cu-pseudo-body" class="cu-pseudo-body"></div>
+              <div id="cu-followup" class="cu-followup" hidden>
+                <input type="text" id="cu-followup-input" class="cu-followup-input" placeholder="Ask a follow-up or expand a step (e.g. expand flush_to_disk)..." autocomplete="off">
+                <button type="button" id="cu-followup-send" class="rv-btn-primary">Ask</button>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     </div>
@@ -646,6 +693,7 @@
         <button class="footer-btn" data-sel="copy-markdown" title="Copy raw Markdown" hidden><span class="footer-btn-label">Copy Raw Markdown</span><kbd class="footer-kbd" data-keys="Alt+M"></kbd></button>
         <button class="footer-btn" data-sel="copy-ref" title="Copy file and line reference ({Alt+C})"><span class="footer-btn-label">Copy Ref</span><kbd class="footer-kbd" data-keys="Alt+C"></kbd></button>
         <button class="footer-btn" data-sel="copy-agent" title="Copy snippet with file path and line numbers ({Alt+A})"><span class="footer-btn-label">Copy with Context</span><kbd class="footer-kbd" data-keys="Alt+A"></kbd></button>
+        <button class="footer-btn" data-sel="understand" title="Understand this selection as pseudocode ({Alt+P})"><span class="footer-btn-label">Pseudocode</span><kbd class="footer-kbd" data-keys="Alt+P"></kbd></button>
         <button class="footer-btn" data-sel="thread" title="Start a thread on this selection ({Alt+T})"><span class="footer-btn-label">Thread</span><kbd class="footer-kbd" data-keys="Alt+T"></kbd></button>
         <button class="footer-btn" data-sel="agent-edit" title="Edit this selection inline ({Alt+E})"><span class="footer-btn-label">Edit Inline</span><kbd class="footer-kbd" data-keys="Alt+E"></kbd></button>
       </div>
