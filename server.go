@@ -84,7 +84,6 @@ type Server struct {
 
 	workbenchURL string // the workbench's base path, when this px0 is one of its workspaces
 
-	reviewFlow  *ReviewWorkflowManager
 	pseudoCache *pseudocodeCache
 
 	lastReq atomic.Int64 // unix nanos of the most recent request
@@ -228,14 +227,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/threads/delete"), s.handleThreadDelete)
 	s.mux.HandleFunc(s.routePath("/api/threads/revert"), s.handleThreadRevert)
 	s.mux.HandleFunc(s.routePath("/api/threads/stream"), s.handleThreadStream)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/config"), s.handleReviewWorkflowConfig)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/run"), s.handleReviewWorkflowRun)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/stop"), s.handleReviewWorkflowStop)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/status"), s.handleReviewWorkflowStatus)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/stream"), s.handleReviewWorkflowStream)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/finding/dismiss"), s.handleReviewFindingDismiss)
-	s.mux.HandleFunc(s.routePath("/api/review/walkthrough"), s.handleReviewWalkthrough)
 	s.mux.HandleFunc(s.routePath("/api/understanding"), s.handleCodeUnderstanding)
+	s.mux.HandleFunc(s.routePath("/api/understanding/ask"), s.handleUnderstandingAsk)
+	s.mux.HandleFunc(s.routePath("/api/understanding/followup"), s.handleUnderstandingFollowup)
 	s.mux.HandleFunc(s.routePath("/api/understanding/pseudocode"), s.handleUnderstandingPseudocode)
 	s.mux.HandleFunc(s.routePath("/api/understanding/pseudocode/cache"), s.handleUnderstandingPseudocodeCache)
 	s.mux.HandleFunc(s.routePath("/api/settings"), s.handleSettings)
@@ -268,7 +262,6 @@ func NewServer(ix *Index, lsp *lspManager, basePaths ...string) *Server {
 	s.session = newSessionManager(s.basePath, ix.Root())
 	s.gitWatcher = NewGitWatcher(ix)
 	s.gitWatcher.Start(context.Background())
-	s.reviewFlow = newReviewWorkflowManager(s)
 	s.pseudoCache = newPseudocodeCache(64)
 	s.registerRoutes()
 	s.lastReq.Store(time.Now().UnixNano())
@@ -1941,34 +1934,6 @@ func (s *Server) subscribeStreamFeeds(r *http.Request, w io.Writer, flusher http
 			}
 			threadFrames(id, ch, first, unsub)
 		}
-	}
-
-	if s.reviewFlow != nil && q.Get("review") == "1" {
-		ch, unsub := s.reviewFlow.subscribe()
-		if runData, err := json.Marshal(s.reviewFlow.getRun()); err == nil {
-			snapshots = append(snapshots, fmt.Sprintf("event: review:snapshot\ndata: %s\n\n", runData)...)
-		}
-		frames := make(chan []byte)
-		go func() {
-			defer close(frames)
-			defer unsub()
-			for {
-				select {
-				case ev, open := <-ch:
-					if !open {
-						return
-					}
-					select {
-					case frames <- []byte(fmt.Sprintf("event: review:%s\ndata: %s\n\n", ev.Name, ev.Data)):
-					case <-ctx.Done():
-						return
-					}
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-		forward(frames)
 	}
 
 	if len(snapshots) > 0 {

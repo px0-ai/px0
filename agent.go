@@ -1250,10 +1250,29 @@ func (t *thread) summary() threadSummary {
 
 // List returns every thread, most recently active first.
 func (tm *threadManager) List() []threadSummary {
+	return tm.ListByKind("all")
+}
+
+// ListByKind filters threads by kind:
+//   - "understanding": only Code Understanding flow threads
+//   - "all": every thread
+//   - "" (default): all non-understanding threads (Code/PR/inline threads)
+func (tm *threadManager) ListByKind(kind string) []threadSummary {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	out := make([]threadSummary, 0, len(tm.threads))
 	for _, t := range tm.threads {
+		switch kind {
+		case "all":
+		case "understanding":
+			if t.Kind != "understanding" {
+				continue
+			}
+		default:
+			if t.Kind == "understanding" {
+				continue
+			}
+		}
 		out = append(out, t.summary())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
@@ -1311,6 +1330,47 @@ func (tm *threadManager) Create(abs, rel string, l1, l2 int, message, scope stri
 	tm.threads[t.ID] = t
 	tm.mu.Unlock()
 	if _, err := tm.Send(t.ID, message); err != nil {
+		tm.mu.Lock()
+		delete(tm.threads, t.ID)
+		tm.mu.Unlock()
+		return nil, err
+	}
+	return tm.Get(t.ID), nil
+}
+
+// CreateUnderstanding opens a Code Understanding flow thread whose displayed
+// title is the user's question, while the first turn sends the structured flow prompt.
+func (tm *threadManager) CreateUnderstanding(title, prompt, abs, rel string, l1, l2 int) (*thread, error) {
+	title = strings.TrimSpace(title)
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil, errors.New("question is empty")
+	}
+	if title == "" {
+		title = prompt
+	}
+	t := &thread{
+		ID:      newThreadID(),
+		Kind:    "understanding",
+		Title:   threadTitle(title),
+		Path:    rel,
+		Created: time.Now().UnixMilli(),
+	}
+	t.Updated = t.Created
+	if rel != "" {
+		if l1 < 1 {
+			l1 = 1
+		}
+		if l2 < l1 {
+			l2 = l1
+		}
+		t.L1, t.L2 = l1, l2
+		t.Snippet = anchorSnippet(abs, l1, l2)
+	}
+	tm.mu.Lock()
+	tm.threads[t.ID] = t
+	tm.mu.Unlock()
+	if _, err := tm.Send(t.ID, prompt); err != nil {
 		tm.mu.Lock()
 		delete(tm.threads, t.ID)
 		tm.mu.Unlock()
@@ -1838,8 +1898,15 @@ func (s *threadSink) text(text string, block bool) {
 }
 
 func (s *threadSink) tool(text string) {
+	if s.tm.root != "" {
+		prefix := filepath.ToSlash(strings.TrimRight(s.tm.root, "/")) + "/"
+		text = strings.ReplaceAll(text, prefix, "")
+	}
 	s.tm.mu.Lock()
 	defer s.tm.mu.Unlock()
+	if n := len(s.turn.Tools); n > 0 && s.turn.Tools[n-1] == text {
+		return
+	}
 	if len(s.turn.Tools) < threadToolsMax {
 		s.turn.Tools = append(s.turn.Tools, text)
 	}
@@ -2025,13 +2092,24 @@ func parseGeminiEvent(line string) []claudeEvent {
 	return out
 }
 
-// toolLabel is "Edit server.go" or "Bash go test ./...": the tool and the one
-// argument that says what it acted on.
+// toolLabel is "read_file web/src/tree.js:1-120" or "Bash go test ./...":
+// the tool and the key argument(s) that say what it acted on.
 func toolLabel(name string, input json.RawMessage) string {
 	var in map[string]any
 	json.Unmarshal(input, &in)
-	for _, k := range []string{"file_path", "path", "AbsolutePath", "TargetFile", "command", "CommandLine", "pattern", "query", "url", "description"} {
-		if v, ok := in[k].(string); ok && v != "" {
+	fileKeys := []string{"file_path", "path", "Path", "FilePath", "AbsolutePath", "TargetFile", "TargetDir", "DirectoryPath", "SearchPath", "dir"}
+	for _, k := range fileKeys {
+		if v, ok := in[k].(string); ok && strings.TrimSpace(v) != "" {
+			v = shortenToolPath(strings.TrimSpace(v))
+			if rng := toolLineRange(in); rng != "" {
+				v += rng
+			}
+			return name + " " + v
+		}
+	}
+	otherKeys := []string{"command", "CommandLine", "pattern", "Pattern", "query", "Query", "glob", "url", "Url", "description"}
+	for _, k := range otherKeys {
+		if v, ok := in[k].(string); ok && strings.TrimSpace(v) != "" {
 			v = strings.Join(strings.Fields(v), " ")
 			if r := []rune(v); len(r) > 120 {
 				v = string(r[:120]) + "…"
@@ -2040,6 +2118,45 @@ func toolLabel(name string, input json.RawMessage) string {
 		}
 	}
 	return name
+}
+
+func shortenToolPath(p string) string {
+	p = strings.Join(strings.Fields(p), " ")
+	if len(p) <= 64 {
+		return p
+	}
+	parts := strings.Split(filepath.ToSlash(p), "/")
+	if len(parts) > 3 {
+		return "…/" + strings.Join(parts[len(parts)-3:], "/")
+	}
+	if r := []rune(p); len(r) > 80 {
+		return "…" + string(r[len(r)-79:])
+	}
+	return p
+}
+
+func toolLineRange(in map[string]any) string {
+	num := func(keys ...string) int {
+		for _, k := range keys {
+			if f, ok := in[k].(float64); ok && f > 0 {
+				return int(f)
+			}
+		}
+		return 0
+	}
+	start := num("StartLine", "start_line", "startLine", "offset")
+	end := num("EndLine", "end_line", "endLine")
+	limit := num("limit", "Limit")
+	if start > 0 && end >= start {
+		return fmt.Sprintf(":L%d-%d", start, end)
+	}
+	if start > 0 && limit > 0 {
+		return fmt.Sprintf(":L%d-%d", start, start+limit-1)
+	}
+	if start > 0 {
+		return fmt.Sprintf(":L%d", start)
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------- events
@@ -2128,7 +2245,8 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 	if !s.threadsOrFail(w) {
 		return
 	}
-	writeJSON(w, map[string]any{"threads": s.threads.List()})
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	writeJSON(w, map[string]any{"threads": s.threads.ListByKind(kind)})
 }
 
 func (s *Server) handleThreadGet(w http.ResponseWriter, r *http.Request) {

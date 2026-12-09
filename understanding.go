@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -55,6 +56,160 @@ type UnderstandingStep struct {
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
 	Files       []string `json:"files"`
+}
+
+// ChangedSymbol represents a function, type, class, or section added/modified/deleted in a diff.
+type ChangedSymbol struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Action string `json:"action"`
+	Line   int    `json:"line"`
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func gitHeadSHA(root string) string {
+	out, err := gitCmd(root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+var (
+	reGoFunc      = regexp.MustCompile(`^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(`)
+	reGoType      = regexp.MustCompile(`^type\s+([A-Za-z_]\w*)\s+(?:struct|interface|func|\w)`)
+	reJSFunc      = regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(`)
+	reJSConstFn   = regexp.MustCompile(`^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>`)
+	reClassDecl   = regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][\w$]*)`)
+	rePyDef       = regexp.MustCompile(`^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(`)
+	reRustFn      = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)`)
+	reRustType    = regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)`)
+	reMdHeading   = regexp.MustCompile(`^#{1,3}\s+(.+)$`)
+	reCSSRule     = regexp.MustCompile(`^([.#][A-Za-z_][\w-]*)(?:\s*[,{:\s])`)
+	reHTMLSection = regexp.MustCompile(`^<(?:section|aside|header|main|nav|footer|dialog|form|div)\b[^>]*\bid="([^"]+)"`)
+)
+
+func matchSymbolLine(ext, line string) (name, kind string) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return "", ""
+	}
+	switch ext {
+	case ".go":
+		if m := reGoFunc.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reGoType.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "type"
+		}
+	case ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx":
+		if m := reJSFunc.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reJSConstFn.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reClassDecl.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "class"
+		}
+	case ".py":
+		if m := rePyDef.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reClassDecl.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "class"
+		}
+	case ".rs":
+		if m := reRustFn.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1] + "()", "func"
+		}
+		if m := reRustType.FindStringSubmatch(trimmed); len(m) == 2 {
+			return m[1], "type"
+		}
+	case ".md":
+		if m := reMdHeading.FindStringSubmatch(trimmed); len(m) == 2 {
+			s := m[1]
+			if len(s) > 48 {
+				s = s[:47] + "…"
+			}
+			return s, "section"
+		}
+	case ".css", ".scss":
+		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			if m := reCSSRule.FindStringSubmatch(trimmed); len(m) == 2 {
+				return m[1], "selector"
+			}
+		}
+	case ".html", ".htm":
+		if m := reHTMLSection.FindStringSubmatch(trimmed); len(m) == 2 {
+			return "#" + m[1], "section"
+		}
+	}
+	return "", ""
+}
+
+func extractChangedSymbols(rel string, hunks []render.DiffHunk) []ChangedSymbol {
+	ext := strings.ToLower(filepath.Ext(rel))
+	type entry struct{ sym ChangedSymbol }
+	byName := make(map[string]*entry)
+	var order []string
+	record := func(name, kind, action string, line int) {
+		if name == "" {
+			return
+		}
+		if existing, ok := byName[name]; ok {
+			if (existing.sym.Action == "deleted" && action == "added") ||
+				(existing.sym.Action == "added" && action == "deleted") {
+				existing.sym.Action = "modified"
+				if line > 0 {
+					existing.sym.Line = line
+				}
+			}
+			return
+		}
+		byName[name] = &entry{sym: ChangedSymbol{Name: name, Kind: kind, Action: action, Line: line}}
+		order = append(order, name)
+	}
+	for _, h := range hunks {
+		hunkLine := 0
+		for _, r := range h.Rows {
+			if hunkLine == 0 && r.NewLine > 0 {
+				hunkLine = r.NewLine
+			}
+			if r.Type == "add" {
+				if name, kind := matchSymbolLine(ext, r.Text); name != "" {
+					record(name, kind, "added", r.NewLine)
+				}
+			} else if r.Type == "del" {
+				if name, kind := matchSymbolLine(ext, r.Text); name != "" {
+					ln := r.OldLine
+					if hunkLine > 0 {
+						ln = hunkLine
+					}
+					record(name, kind, "deleted", ln)
+				}
+			}
+		}
+		if ctxText := strings.TrimSpace(h.Section); ctxText != "" {
+			if name, kind := matchSymbolLine(ext, ctxText); name != "" {
+				record(name, kind, "modified", hunkLine)
+			}
+		}
+	}
+	out := make([]ChangedSymbol, 0, len(order))
+	for _, name := range order {
+		out = append(out, byName[name].sym)
+		if len(out) >= 16 {
+			break
+		}
+	}
+	return out
 }
 
 // UnderstandingChange summarizes one changed file in PR / local-changes scope.
@@ -937,4 +1092,149 @@ func (s *Server) handleUnderstandingPseudocodeCache(w http.ResponseWriter, r *ht
 		s.pseudoCache.Set(body.CacheKey, body.Pseudocode)
 	}
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+const understandingFlowSchemaInstructions = `Respond with ONLY a single fenced ` + "```json" + ` block matching this exact schema (no prose outside the fence):
+
+` + "```json" + `
+{
+  "title": "Short 4-8 word flow title",
+  "summary": "One plain-English sentence summarizing the full end-to-end journey from entry to exit.",
+  "nodes": [
+    {
+      "id": "unique_snake_id",
+      "layer": "Subsystem / Layer name (e.g. Transport, Wire Protocol, Dispatch, BSON)",
+      "title": "Clear plain-English step title (3-6 words)",
+      "summary": "One crisp plain-English sentence explaining WHAT happens here and WHY it matters.",
+      "input": "Short input data shape (e.g. Raw TCP bytes)",
+      "output": "Short output data shape (e.g. Framed wire Message)",
+      "kind": "entry | process | decision | io | state | exit",
+      "file": "relative/path/from/repo/root.ext",
+      "startLine": 10,
+      "endLine": 42,
+      "pseudocode": "def read_wire_message(socket):  # L10-L42\n    header = socket.read_exact(16)  # L18\n    validate_message_size(header.length)  # L24\n    payload = socket.read_exact(header.length - 16)  # L31\n    return WireMessage(header, payload)  # L40"
+    }
+  ],
+  "edges": [
+    {
+      "from": "source_node_id",
+      "to": "target_node_id",
+      "label": "short data/condition label (2-4 words)",
+      "kind": "normal | branch | error | async"
+    }
+  ]
+}
+` + "```" + `
+
+CRITICAL QUALITY RULES (write for a human engineer who wants to understand the code THROUGH AND THROUGH):
+1. TRACE THE TRUE END-TO-END BOUNDARY: Start at the ACTUAL entry point the user asked about (e.g. for "client request to X", start at the network/socket/HTTP/RPC ingress that receives the client request, trace through framing/decompression/admission/dispatch, and end at X). NEVER start halfway through the call stack just because you grepped a helper file first.
+2. DO NOT SKIP GUARDS, RATE LIMITERS, OR SHORT-CIRCUIT BRANCHES: Read every function along the path completely — NEVER flatten a real system into a naive happy-path-only line. Explicitly include important admission control, rate limiters, auth/session checks, compression/protocol forks, size/format validations, and early-rejection/error exits as real "decision" nodes with 2+ outgoing edges (e.g. ` + "`admitted`" + ` vs ` + "`rejected (overload)`" + ` with ` + `"kind": "error"` + `, ` + "`compressed`" + ` vs ` + "`uncompressed`" + `, ` + "`valid`" + ` vs ` + "`invalid`" + `).
+3. ONE COHESIVE STAGE PER BOX: Aim for 7 to 12 nodes reading LEFT-TO-RIGHT (including key decision & rejection exit nodes). Collapse thin 3-line wrapper functions that only forward arguments into their parent stage — every box must perform meaningful work, routing, or guarding.
+4. REAL BRANCHING ONLY: Only use "kind": "decision" when the node actually has 2+ outgoing edges. Never create a "decision" node with only 1 outgoing edge.
+5. HUMAN-READABLE PSEUDOCODE (NOT C++/Go/JS BOILERPLATE):
+   - Use meaningful domain names (e.g. ` + "`wire_header`" + `, ` + "`compressed_payload`" + `, ` + "`bson_doc`" + `), NEVER cryptic parameter soup like ` + "`(vt, ptr, length, advanced, debugOffset)`" + `.
+   - 4 to 7 tight lines per node: ` + "`def <clear_action>(<meaningful_inputs>):  # L<start>-L<end>`" + ` followed by concise ` + "`object.verb(args)`" + ` or ` + "`if`/`for`/`return`" + ` steps, each anchored with ` + "`# L<line>`" + ` referencing real verified line numbers in ` + "`file`" + `.
+   - Escape newlines in JSON strings as \n.
+6. VERIFY EVERY FILE & LINE: Investigate the real repository before answering. Every ` + "`file`" + `, ` + "`startLine`" + `, ` + "`endLine`" + `, and ` + "`# L<n>`" + ` anchor MUST exist in the repo.
+7. Do NOT modify any files in the repository.`
+
+func buildUnderstandingFlowPrompt(question, rel string, startLine, endLine int) string {
+	var b strings.Builder
+	b.WriteString("You are tracing a codebase to answer an engineer's question as a left-to-right flow diagram with pseudocode for each step.\n\n")
+	fmt.Fprintf(&b, "QUESTION: %s\n", question)
+	if rel != "" {
+		if startLine > 0 && endLine >= startLine {
+			fmt.Fprintf(&b, "STARTING ANCHOR: `%s` lines L%d-L%d\n", rel, startLine, endLine)
+		} else {
+			fmt.Fprintf(&b, "STARTING ANCHOR: `%s`\n", rel)
+		}
+	}
+	b.WriteString("\n")
+	b.WriteString(understandingFlowSchemaInstructions)
+	return b.String()
+}
+
+func buildUnderstandingFollowupPrompt(message, nodeID, nodeTitle string) string {
+	var b strings.Builder
+	if nodeID != "" && message == "" {
+		fmt.Fprintf(&b, "The user wants to trace deeper into node `%s` (%s) of the current flow.\n", nodeID, nodeTitle)
+		b.WriteString("\nReturn an UPDATED complete flow JSON block that expands or replaces that node with its concrete sub-steps (keep total nodes <= 14 and preserve surrounding context).\n\n")
+	} else if nodeID != "" {
+		fmt.Fprintf(&b, "The user is asking a follow-up about node `%s` (%s) of the current flow:\n%s\n\n", nodeID, nodeTitle, message)
+		b.WriteString("If this expands, modifies, or adds missing branches/details to the flow, return an UPDATED complete flow JSON block using the same schema. If it is purely a brief side question that does not change the flow, answer concisely in plain markdown with `file:line` links.\n\n")
+	} else {
+		fmt.Fprintf(&b, "FOLLOW-UP QUESTION: %s\n\n", message)
+		b.WriteString("If this follow-up expands, modifies, or clarifies the flow, return an UPDATED complete flow JSON block using the same schema. If it is purely a brief side question that does not change the flow, you may answer concisely in plain markdown with `file:line` links.\n\n")
+	}
+	b.WriteString(understandingFlowSchemaInstructions)
+	return b.String()
+}
+
+// handleUnderstandingAsk starts a new Code Understanding flow thread from a user question.
+func (s *Server) handleUnderstandingAsk(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) || !s.threadsOrFail(w) {
+		return
+	}
+	var body struct {
+		Question  string `json:"question"`
+		Path      string `json:"path"`
+		StartLine int    `json:"startLine"`
+		EndLine   int    `json:"endLine"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	question := strings.TrimSpace(body.Question)
+	if question == "" {
+		fail(w, http.StatusBadRequest, "question is empty")
+		return
+	}
+	var abs, rel string
+	if strings.TrimSpace(body.Path) != "" {
+		var ok bool
+		abs, rel, ok = s.resolvePath(body.Path)
+		if !ok {
+			fail(w, http.StatusBadRequest, "bad path")
+			return
+		}
+	}
+	prompt := buildUnderstandingFlowPrompt(question, rel, body.StartLine, body.EndLine)
+	t, err := s.threads.CreateUnderstanding(question, prompt, abs, rel, body.StartLine, body.EndLine)
+	if err != nil {
+		fail(w, threadStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"thread": t})
+}
+
+// handleUnderstandingFollowup sends a follow-up question or node drill-down on an understanding thread.
+func (s *Server) handleUnderstandingFollowup(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) || !s.threadsOrFail(w) {
+		return
+	}
+	var body struct {
+		ID        string `json:"id"`
+		Message   string `json:"message"`
+		NodeID    string `json:"nodeId"`
+		NodeTitle string `json:"nodeTitle"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	msg := strings.TrimSpace(body.Message)
+	nodeID := strings.TrimSpace(body.NodeID)
+	if id == "" || (msg == "" && nodeID == "") {
+		fail(w, http.StatusBadRequest, "id and message or nodeId are required")
+		return
+	}
+	prompt := buildUnderstandingFollowupPrompt(msg, nodeID, strings.TrimSpace(body.NodeTitle))
+	t, err := s.threads.Send(id, prompt)
+	if err != nil {
+		fail(w, threadStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"thread": t})
 }
