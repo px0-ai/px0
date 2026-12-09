@@ -3,18 +3,21 @@ import { $, $$, S, api } from './state.js';
 import { layout, render } from './renderer.js';
 import { updateStatus } from './status.js';
 import { loadOutline } from './outline.js';
-import { treeEl, refreshTree, setSidebarMode, hasGitView } from './tree.js';
+import { treeEl, refreshTree, setSidebarMode, hasGitView, inGitMode } from './tree.js';
 import { reloadOpenTabs } from './tabs.js';
 import { showToast } from './ui.js';
 import { refreshUnpushed } from './unpushed.js';
 
 export async function showPanel(name) {
-  document.body.classList.remove('side-hidden');
-  if (name === 'files') {
+  const wasHidden = document.body.classList.contains('side-hidden');
+  if (wasHidden) document.body.classList.remove('side-hidden');
+  if (name === 'files' && inGitMode()) {
     await setSidebarMode('files');
   }
-  layout();
-  render();
+  if (wasHidden) {
+    layout();
+    render();
+  }
 }
 
 export async function reindexWorkspace() {

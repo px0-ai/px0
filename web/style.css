@@ -1920,6 +1920,7 @@ kbd {
 .sel-menu-item:disabled:hover { background: none; color: var(--faint); }
 .sel-menu-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .sel-menu-item:hover .footer-kbd { color: var(--fg); border-color: var(--accent); }
+.sel-menu-sep { height: 1px; margin: 3px 6px; background: var(--line); }
 #st-lsp {
   display: flex; align-items: center; gap: 5px;
   cursor: pointer; padding: 2px 7px; border-radius: var(--r);
