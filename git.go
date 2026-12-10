@@ -22,6 +22,11 @@ import (
 // process-wide switch set once in main before anything reads it.
 var gitDisabled bool
 
+var (
+	gitCompareBase  = "HEAD"
+	gitCompareLabel = "HEAD"
+)
+
 type gitInfo struct {
 	ok       bool
 	safeDir  bool
@@ -41,6 +46,49 @@ func gitAvailable(root string) bool { return gitProbe(root).ok }
 
 // gitDir returns the absolute path to the repository's .git directory.
 func gitDir(root string) string { return gitProbe(root).gitdir }
+
+// configureGitDiffBase resolves ref to the merge base it shares with HEAD.
+// The immutable commit keeps every status and diff request on the same base
+// even if the named branch moves while px0 is running.
+func configureGitDiffBase(root, ref string) error {
+	gitCompareBase = "HEAD"
+	gitCompareLabel = "HEAD"
+	if ref == "" {
+		return nil
+	}
+	if !gitAvailable(root) {
+		return fmt.Errorf("git is unavailable for this workspace")
+	}
+	out, err := exec.Command("git", "-C", root, "merge-base", ref, "HEAD").CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	base := strings.TrimSpace(string(out))
+	if base == "" {
+		return fmt.Errorf("git merge-base returned no commit")
+	}
+	gitCompareBase = base
+	gitCompareLabel = ref
+	return nil
+}
+
+func gitDiffBase() string {
+	if gitCompareBase == "" {
+		return "HEAD"
+	}
+	return gitCompareBase
+}
+
+func gitDiffBaseLabel() string {
+	if gitCompareLabel == "" {
+		return "HEAD"
+	}
+	return gitCompareLabel
+}
 
 func gitProbe(root string) gitInfo {
 	if gitDisabled {
@@ -239,6 +287,7 @@ func gitStatusAgainst(root, base string) map[string]string {
 	st, _, _, _ := gitStatusAndStagedAgainst(root, base, "")
 	return st
 }
+
 
 // mapXY collapses a porcelain v2 two-letter XY code (X=index, Y=worktree) into
 // a single status letter, preferring the staged side when both are set.
