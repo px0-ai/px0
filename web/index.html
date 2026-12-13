@@ -350,7 +350,7 @@
         <div id="cu-main" class="cu-main">
           <header class="cu-header">
             <div class="cu-header-left">
-              <button type="button" id="cu-toggle-rail" class="mini rv-icon-btn" title="Toggle understanding threads" aria-label="Toggle understanding threads">
+              <button type="button" id="cu-toggle-rail" class="mini" title="Toggle understanding threads" aria-label="Toggle understanding threads">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
               </button>
               <span id="cu-active-title" class="cu-active-title">Ask a question</span>
@@ -375,7 +375,7 @@
                   </div>
                   <div class="cu-ask-submit">
                     <span class="cu-ask-hint"><kbd>Enter</kbd> to trace</span>
-                    <button type="button" id="cu-ask-send" class="rv-btn-primary">Trace Flow</button>
+                    <button type="button" id="cu-ask-send" class="cu-btn-primary">Trace Flow</button>
                   </div>
                 </div>
               </div>
@@ -405,13 +405,13 @@
     </div>
 
     <!-- Floating Jump Return Pill (shown in Code Mode when jumped from Code Understanding) -->
-    <div id="review-return-pill" class="review-return-pill" hidden>
-      <span class="review-return-icon">&#8617;</span>
-      <span id="review-return-label">Jumped from: Code Understanding</span>
-      <button id="btn-return-to-review" class="review-return-btn" title="Return to Code Understanding ({Mod+Shift+U})">
+    <div id="cu-return-pill" class="cu-return-pill" hidden>
+      <span class="cu-return-icon">&#8617;</span>
+      <span id="cu-return-label">Jumped from: Code Understanding</span>
+      <button id="btn-return-to-understanding" class="cu-return-btn" title="Return to Code Understanding ({Mod+Shift+U})">
         Back to Flow <kbd data-caps="Mod+Shift+U">Mod+Shift+U</kbd>
       </button>
-      <button id="btn-dismiss-review-return" class="review-return-close" title="Dismiss">&times;</button>
+      <button id="btn-dismiss-cu-return" class="cu-return-close" title="Dismiss">&times;</button>
     </div>
 
     <!-- PR review bar: shown only when this session is `px0 pr ...` (web/src/pr.js) -->

@@ -502,7 +502,7 @@ function renderTracingCard(question, tools) {
   tracingEl.innerHTML = `
     <div class="cu-trace-card">
       <div class="cu-trace-head">
-        <span class="review-spinner"></span>
+        <span class="cu-spinner"></span>
         <span class="cu-trace-title">Tracing flow${countLabel}</span>
       </div>
       <div class="cu-trace-q">${esc(question)}</div>
@@ -595,7 +595,7 @@ function formatAgo(ms) {
   return `${Math.floor(hr / 24)}d ago`;
 }
 
-// Preserved helpers (used by reviewflow.test.js and pseudocode parsing utilities)
+// Pseudocode parsing utilities
 export function extractCleanPseudocodeText(raw) {
   if (!raw) return '';
   const fenceStart = raw.indexOf('```');

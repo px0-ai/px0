@@ -26,7 +26,7 @@ export function setMode(mode) {
   const btnUnderstanding = $('#btn-mode-understanding');
   const understandingView = $('#understanding-view');
   const editorEl = $('#editor');
-  const returnPill = $('#review-return-pill');
+  const returnPill = $('#cu-return-pill');
   const viewSwitches = $('#view-switches');
 
   document.body.classList.toggle('in-understanding-mode', mode === 'understanding');
@@ -45,7 +45,7 @@ export function setMode(mode) {
     disconnectUnderstandingStream();
     if (lastJumpContext && returnPill) {
       returnPill.hidden = false;
-      const lbl = $('#review-return-label');
+      const lbl = $('#cu-return-label');
       if (lbl) lbl.textContent = `Jumped from: ${lastJumpContext.label || 'Code Understanding'}`;
     }
   }
@@ -82,18 +82,18 @@ export function initModes() {
   if (btnCode) btnCode.onclick = () => setMode('code');
   if (btnUnderstanding) btnUnderstanding.onclick = () => setMode('understanding');
 
-  const returnBtn = $('#btn-return-to-review');
+  const returnBtn = $('#btn-return-to-understanding');
   if (returnBtn) {
     returnBtn.onclick = () => {
       lastJumpContext = null;
       setMode('understanding');
     };
   }
-  const dismissBtn = $('#btn-dismiss-review-return');
+  const dismissBtn = $('#btn-dismiss-cu-return');
   if (dismissBtn) {
     dismissBtn.onclick = () => {
       lastJumpContext = null;
-      const pill = $('#review-return-pill');
+      const pill = $('#cu-return-pill');
       if (pill) pill.hidden = true;
     };
   }

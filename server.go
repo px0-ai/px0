@@ -1751,7 +1751,6 @@ func (s *Server) handleGutter(w http.ResponseWriter, r *http.Request) {
 //
 //	threads=1    thread list events, as threads:<event>
 //	thread=<id>  one thread's events, as thread:<event> {"id":..,"data":..}; repeatable
-//	review=1     review workflow events, as review:<event>
 func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {

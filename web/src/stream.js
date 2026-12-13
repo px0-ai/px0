@@ -2,8 +2,8 @@
 //
 // The tab's one EventSource. Browsers allow six HTTP/1.1 connections per
 // host, shared by every tab, and each open EventSource holds one for good.
-// Per-feature streams (thread list, open thread, review workflow, stage
-// thread) used to add up until no slot was left for ordinary requests, at
+// Per-feature streams (thread list, open thread, understanding threads) used
+// to add up until no slot was left for ordinary requests, at
 // which point every fetch queued forever and the UI went blank. So every
 // live feed rides on /api/stream: features say which topics they want and
 // subscribe to event names; changing topics reopens the connection, and
