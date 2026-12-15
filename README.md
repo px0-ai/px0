@@ -20,7 +20,7 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 ## Features
 
 - Review workbench: Run `px0` with no arguments to open a unified launchpad on a single port, browse projects, and keep unsubmitted review drafts across sessions.
-- Pull request reviews & Git control: Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs directly (`px0 <pr-url>`), inspect scoped merge-base diffs, draft inline comments, 1-click agentic rebase for conflict resolution, squash and merge, browse commit diffs, and stage, commit, or push from the browser.
+- Pull request reviews & Git control: Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs directly (`px0 <pr-url>`), inspect scoped merge-base diffs, draft inline comments, 1-click agentic rebase for conflict resolution, squash and merge, browse commit diffs, and stage, commit, or push from the browser. `px0 -diff <ref>` reviews a local branch against the merge base it shares with `HEAD`.
 - Multi-turn agent threads: Anchor conversations to code ranges (`Alt+T`), stream live tool execution over Server-Sent Events, queue batch inline edits across files (`Alt+E`), and dispatch to Claude Code, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose.
 - Unpushed commit review: Read the commits your branch is ahead of its tracking branch by, one file diff at a time, before you push them.
 - In-place quick edits: Edit and save a file in the browser (`Cmd/Ctrl+E`, `Cmd/Ctrl+S`) with unsaved-change protection when an agent prompt is overkill.
@@ -71,6 +71,9 @@ px0 https://github.com/owner/repo/pull/123
 px0 https://gitlab.com/group/project/-/merge_requests/45
 px0 https://codeberg.org/owner/repo/pulls/7
 px0 https://bitbucket.org/workspace/repo/pull-requests/9
+
+# Review a local branch against the merge base it shares with main
+px0 -diff main
 
 # Remote or headless server mode
 px0 -host 0.0.0.0 -port 7777 ~/workspace

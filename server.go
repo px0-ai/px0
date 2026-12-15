@@ -969,6 +969,7 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		"builtAt":     at,
 		"ready":       s.ix.Ready(),
 		"git":         inGit,
+		"gitBase":     gitDiffBaseLabel(),
 		"gitChanges":  gitCount,
 		"gitFiles":    gitFiles,
 		"forge":       s.forgeMeta(),
@@ -1644,7 +1645,7 @@ func (s *Server) handleFSNew(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleDiff returns the unified diff of a file against HEAD. available is false
+// handleDiff returns the unified diff of a file against the configured base. available is false
 // (with an empty diff and 200) when git is off/absent or the file is unchanged.
 //
 // In a PR review session, "diff" stays the full merge-base..working-tree diff
