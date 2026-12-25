@@ -208,7 +208,7 @@ func resolveAgentSpec(spec, model string) (string, []string, string, error) {
 	if err != nil {
 		return "", nil, "", err
 	}
-	return cmd.Name, cmd.Args, cmd.Model, nil
+	return cmd.Name, directHarnessArgv(cmd.Args), cmd.Model, nil
 }
 
 // Detect reports every harness known and whether it is installed right
