@@ -56,6 +56,7 @@ func main() {
 		_            = flag.Bool("y", false, "answer yes to prompts (deprecated; PRs are always opened without prompt)")
 		_            = flag.Bool("yes", false, "answer yes to prompts (alias for -y)")
 		basePathFlag = flag.String("base-path", "", "base URL path prefix to serve endpoints and assets from (e.g. /rev-123/)")
+		baseRef      = flag.String("base", "", "review local changes since the merge-base with this branch, tag or commit (e.g. origin/dev) instead of HEAD; without a path, opens the current directory")
 		wbChild      = flag.Bool("workbench-child", false, "internal: run as a workspace of the px0 workbench")
 	)
 	flag.Usage = func() {
@@ -90,9 +91,18 @@ func main() {
 		return
 	}
 
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "base" && *baseRef == "" {
+			// Most likely an unset shell variable. Falling back to HEAD would
+			// read as a branch with no changes.
+			fatal(fmt.Errorf("-base: needs a branch, tag or commit"))
+		}
+	})
+
 	// Without a target, px0 opens the workbench: a launcher for directories
 	// and pull requests that runs each one as a child px0 (workbench.go).
-	if flag.NArg() == 0 && !*wbChild {
+	// -base only means something for one repository, so there it is the current one.
+	if flag.NArg() == 0 && !*wbChild && *baseRef == "" {
 		var childArgs []string
 		for _, f := range []struct {
 			on   bool
@@ -129,6 +139,12 @@ func main() {
 	}
 	if isPR && gitDisabled {
 		fatal(fmt.Errorf("px0: git is required for PR review; remove -no-git"))
+	}
+	if *baseRef != "" && isPR {
+		fatal(fmt.Errorf("-base: a pull request is always compared with its own base branch; remove -base"))
+	}
+	if *baseRef != "" && gitDisabled {
+		fatal(fmt.Errorf("-base: git is required; remove -no-git"))
 	}
 
 	var pr *prSession
@@ -181,6 +197,14 @@ func main() {
 
 	tInit := time.Now()
 	ix := NewIndex(root)
+	if *baseRef != "" {
+		if !gitAvailable(root) {
+			fatal(fmt.Errorf("-base: %s is not inside a git repository", root))
+		}
+		if err := ix.SetBaseRef(*baseRef); err != nil {
+			fatal(fmt.Errorf("-base: %w", err))
+		}
+	}
 	lsp := newLSPManager(root, !*noLSP)
 	tel := telemetry.New(posthogKey, version, *noTelemetry)
 	defer tel.Close("normal")
@@ -236,6 +260,9 @@ func main() {
 		}
 	}
 	ui.KV("workspace", root, 11, os.Stdout)
+	if b := ix.BaseInfo(); b != nil {
+		ui.KV("base", b.Ref+" "+ui.Dim("(merge-base "+b.Commit[:7]+")", os.Stdout), 11, os.Stdout)
+	}
 	ui.KV("url", ui.Accent(url, os.Stdout), 11, os.Stdout)
 	if *host == "0.0.0.0" {
 		for _, networkURL := range networkURLs(addr, initialFile, initialLine) {

@@ -38,6 +38,10 @@ const GIT_STATUS = {
   C: ['git-A', 'copied'], '!': ['git-M', 'unmerged'],
 };
 
+/* A PR review or -base session also lists files whose changes are already
+   committed. Only the ones in yourStatus have anything left to stage. */
+const committedInTree = () => !!(S.meta?.pr || S.meta?.base);
+
 function renderTreeChildren(children, container, depth) {
   container.innerHTML = children.map(c => {
     const pad = 8 + depth * 12;
@@ -47,18 +51,18 @@ function renderTreeChildren(children, container, depth) {
     const menuBtn = '<button class="tr-menu-btn" title="Actions" aria-label="Actions" tabindex="-1"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><circle cx="2.5" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13.5" cy="8" r="1.5"/></svg></button>';
     if (c.dir) {
       const dc = c.dirty ? ' dirty' : ''; // backend marks any ancestor of a change
-      const ydc = c.yourDirty ? ' your-dirty' : '';
+      const ydc = S.meta?.pr && c.yourDirty ? ' your-dirty' : '';
       return '<div class="tw"><div class="tr dir' + ig + dc + ydc + '" data-dir="' + esc(c.path) + '" style="padding-left:' + pad + 'px" title="Folder: ' + esc(c.path) + note + '">' +
         '<span class="ar"></span><span class="nm">' + esc(c.name) + '</span>' + menuBtn + '</div>' +
         '<div class="kids" data-kids="' + esc(c.path) + '"></div></div>';
     }
     const g = GIT_STATUS[c.status];
     const gc = g ? ' dirty ' + g[0] : '';
-    const isYou = !!c.yourStatus;
+    const isYou = !!(S.meta?.pr && c.yourStatus);
     const yc = (isYou ? ' your-change' : '') + (prFileMap()?.[c.path] ? ' pr-file' : '');
     const youBadge = isYou ? '<span class="gs-you-tag" title="Modified by you in this review session">YOU</span>' : '';
     const badge = g ? '<span class="gs' + (isYou ? ' gs-you' : '') + '" title="' + (isYou ? 'Your change (' + c.yourStatus + '), git: ' + g[1] : 'git: ' + g[1]) + '">' + esc(c.status) + '</span>' + youBadge : '';
-    const showTick = S.meta?.pr ? isYou : !!g;
+    const showTick = committedInTree() ? !!c.yourStatus : !!g;
     const isStaged = !!(showTick && c.staged);
     const isPartial = isStaged && !!c.partial;
     const sc = (isStaged ? ' is-staged' : '') + (isFileViewed(c.path) ? ' file-viewed' : '');
@@ -110,7 +114,7 @@ export function relabelTreeBadges(root = treeEl) {
     row.classList.remove('git-M', 'git-A', 'git-D', 'git-untracked', 'git-R');
     row.classList.add(g[0]);
     badge.textContent = code;
-    const you = !!row.dataset.yst;
+    const you = !!(S.meta?.pr && row.dataset.yst);
     badge.title = you && !treeEl.classList.contains('scope-pr')
       ? 'Your change (' + row.dataset.yst + '), git: ' + g[1] : 'git: ' + g[1];
   }
@@ -400,7 +404,7 @@ export async function patchTreeGitStatus(statuses = {}, dirtyDirs = {}, staged =
   for (const dirRow of dirRows) {
     const p = dirRow.dataset.dir;
     dirRow.classList.toggle('dirty', !!dirtyDirs[p]);
-    dirRow.classList.toggle('your-dirty', !!yourDirtyDirs[p]);
+    dirRow.classList.toggle('your-dirty', !!(S.meta?.pr && yourDirtyDirs[p]));
   }
 
   // 2. Clear stale dirty/status markers on files that are now clean
@@ -423,7 +427,7 @@ export async function patchTreeGitStatus(statuses = {}, dirtyDirs = {}, staged =
     const fileRow = treeEl.querySelector('[data-file="' + CSS.escape(p) + '"]');
     if (!fileRow) continue;
     const g = GIT_STATUS[code];
-    const isYou = !!yourStatuses[p];
+    const isYou = !!(S.meta?.pr && yourStatuses[p]);
     fileRow.classList.remove('git-M', 'git-A', 'git-D', 'git-untracked', 'git-R');
     fileRow.classList.toggle('your-change', isYou);
     if (code) fileRow.dataset.st = code; else delete fileRow.dataset.st;
@@ -453,7 +457,7 @@ export async function patchTreeGitStatus(statuses = {}, dirtyDirs = {}, staged =
         youTag.remove();
       }
 
-      const showTick = S.meta?.pr ? isYou : true;
+      const showTick = committedInTree() ? !!yourStatuses[p] : true;
       const isStaged = !!(showTick && staged[p]);
       const isPartial = isStaged && !!partial[p];
       fileRow.classList.toggle('is-staged', isStaged);

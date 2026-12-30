@@ -135,7 +135,7 @@ func repoRelKey(info gitInfo, root string) func(string) (string, bool) {
 // gitStatusAndStagedAgainst runs a single `git status --porcelain=v2 -z -uall`
 // command to extract both working-tree status codes and staged index paths,
 // plus the staged paths modified again in the worktree since (partial),
-// and optionally overlays diffs against base and head (for PR review mode)
+// and optionally overlays diffs against base and head (for PR review and -base)
 // without spawning duplicate git status processes.
 func gitStatusAndStagedAgainst(root, base, head string) (status map[string]string, staged, partial map[string]bool, yourStatus map[string]string) {
 	info := gitProbe(root)
@@ -205,7 +205,22 @@ func gitStatusAndStagedAgainst(root, base, head string) (status map[string]strin
 		}
 		if ref != "" && ref != "HEAD" {
 			if diffOut, err := gitCmdFor(info, root, "diff", "--name-status", "-z", ref).Output(); err == nil {
+				if head == "HEAD" {
+					// -base: the row's letter describes the branch's whole change,
+					// so a new file stays "A" once it is edited again. Untracked
+					// and unmerged files are not something that diff can describe.
+					for k, v := range m {
+						if v != "U" && v != "!" {
+							delete(m, k)
+						}
+					}
+				}
 				parseNameStatusZ(diffOut, key, m, false)
+				for k, v := range wtStatus {
+					if _, ok := m[k]; !ok {
+						m[k] = v // differs from HEAD but not from the base: still there to commit
+					}
+				}
 			}
 		}
 		if len(m) == 0 {
@@ -275,6 +290,9 @@ func parseNameStatusZ(out []byte, key func(string) (string, bool), dst map[strin
 			continue
 		}
 		code := st[:1]
+		if code == "T" {
+			code = "M" // typechange, as mapXY reads it
+		}
 		if code == "R" || code == "C" {
 			i += 2 // R<score> \0 <src> \0 <dst>
 		} else {
@@ -911,13 +929,36 @@ func gitMergeBase(root, a, b string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// gitCommitSHA resolves rev to the commit it names, or "" when it names none.
+// A leading "-" is refused so a ref can never be read as an option.
+func gitCommitSHA(root, rev string) string {
+	if rev == "" || strings.HasPrefix(rev, "-") || !gitAvailable(root) {
+		return ""
+	}
+	out, err := gitCmd(root, "rev-parse", "--verify", "--quiet", rev+"^{commit}").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitIsNamedRef reports whether rev is a branch, tag or other ref, as opposed
+// to a hash or an expression such as HEAD~3.
+func gitIsNamedRef(root, rev string) bool {
+	if rev == "" || strings.HasPrefix(rev, "-") || !gitAvailable(root) {
+		return false
+	}
+	out, err := gitCmd(root, "rev-parse", "--symbolic-full-name", rev).Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
+}
+
 // gitHunksAgainst parses the unified diff of relpath against base into
 // 1-based NEW-FILE line numbers for a change gutter: added lines, modified
 // (replaced) lines, and one marker per pure-deletion run (the new-file line
 // immediately preceding the removed run; 0 means "before the first line").
 // Fails quiet: empty when git is off/unavailable or the file has no diff
 // against base (clean/untracked). base is "HEAD" for the working-tree
-// gutter, or a PR's merge-base in review mode (server.go's diffBase).
+// gutter, or a merge-base in PR review and under -base (Server.getDiffBase).
 func gitHunksAgainst(root, relpath, base string) (added, modified, deleted []int) {
 	return parseDiffHunks(gitDiffAgainst(root, relpath, base))
 }
@@ -1535,6 +1576,7 @@ type GitStatusPayload struct {
 	CommitsURL    string            `json:"commitsUrl,omitempty"`    // Web URL to view commits on GitHub/forge
 	Ahead         int               `json:"ahead"`                   // Commits ahead of upstream tracking branch
 	Behind        int               `json:"behind"`                  // Commits behind upstream tracking branch
+	Base          *BaseInfo         `json:"base,omitempty"`          // -base only: what local diffs and statuses are measured from
 	Rewritten     bool              `json:"rewritten,omitempty"`     // PR mode: HEAD no longer contains the PR head (an unpushed rebase); only a force-push updates the PR
 }
 
@@ -1566,6 +1608,7 @@ type GitWatcher struct {
 	lastBehind     int
 	lastRewritten  bool
 	lastPushedHead string
+	lastBase       BaseInfo
 	lastBranch     string
 	lastCommits    []GitCommit
 	lastCommitsURL string
@@ -1772,8 +1815,14 @@ func (gw *GitWatcher) refreshInternal(worktreeOnly bool) (GitStatusPayload, bool
 	inGit := gitAvailable(gw.root)
 	count, files, changed, statuses, dirtyDirs, staged, yourStatuses, yourDirtyDirs := gw.ix.UpdateGitStatus()
 	partial := gw.ix.GitPartial()
+	base := gw.ix.BaseInfo()
 
 	gw.mu.Lock()
+	if base != nil && *base != gw.lastBase {
+		// The same files can be changed against the new base, with different diffs.
+		gw.lastBase = *base
+		changed = true
+	}
 	if ready != gw.lastReady || inGit != gw.lastInGit {
 		gw.lastReady = ready
 		gw.lastInGit = inGit
@@ -1847,6 +1896,7 @@ func (gw *GitWatcher) refreshInternal(worktreeOnly bool) (GitStatusPayload, bool
 		CommitsURL:    commitsURL,
 		Ahead:         ahead,
 		Behind:        behind,
+		Base:          base,
 		Rewritten:     rewritten,
 	}
 	if changed {

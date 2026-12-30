@@ -156,6 +156,7 @@ export const LH = 20, CHUNK = 1000, OVERSCAN = 24;
  * @property {number} [indexMs]
  * @property {boolean} [git]
  * @property {number} [gitChanges]
+ * @property {{ref: string, commit: string, stale?: boolean}} [base] - -base only: local changes are measured from commit, HEAD's merge-base with ref
  * @property {string[]} [gitFiles]
  * @property {boolean} [ready]
  * @property {any} [metrics]

@@ -265,7 +265,14 @@ When developers use px0 to inspect AI agent changes or review git branches, they
 
 ## 8. Diffing Against an Arbitrary Base
 
-`gitDiff`/`gitHunks` above are thin `base="HEAD"` wrappers around `gitDiffAgainst`/`gitHunksAgainst`, which take an arbitrary base ref rather than assuming the working tree's `HEAD`. The one other caller is PR review (`px0 <url>`), which diffs a checked-out PR against its merge-base with the target branch instead. See [Pull Request Review](github-pr-review.md).
+`gitDiff`/`gitHunks` above are thin `base="HEAD"` wrappers around `gitDiffAgainst`/`gitHunksAgainst`, which take an arbitrary base ref rather than assuming the working tree's `HEAD`. Two callers pass something else: PR review (`px0 <url>`), which diffs a checked-out PR against its merge-base with the target branch (see [Pull Request Review](github-pr-review.md)), and `-base <ref>`, which does the same for a local workspace.
+
+Under `-base`, the `Index` owns the base. `SetBaseRef` resolves it at startup, so a bad ref fails before the browser opens. `UpdateGitStatus` then calls `resolveBase` on every tick: it resolves `HEAD` and the ref with `git rev-parse` and runs `git merge-base` only when either commit has moved. `Server.getDiffBase()` reads the result from the index. If the ref stops resolving mid-session, the last merge-base stays in use and is reported as `stale`. Only named refs are followed: a hash or an expression such as `HEAD~3` is pinned to its commit at startup, or it would slide forward with every commit.
+
+- **Status maps**: `statuses` covers the whole branch, while `yourStatuses` holds only what differs from `HEAD` (`Index.yourBase`). The UI uses the second for stage ticks and the uncommitted count.
+- **Payloads**: `/api/meta` and the `git-status` event carry `base: {ref, commit, stale}`. A tick that moves `commit` is broadcast even when the same files are changed, and the frontend then reloads every open tab.
+- **Undone changes**: a file that differs from `HEAD` but not from the merge-base has no diff of its own. `Server.localDiff` then falls back to the diff against `HEAD`, and `/api/diff` adds `undoes: true`.
+- **Hunk actions**: Stage, Unstage and Discard are hidden, except on those `HEAD` diffs. They apply a hunk with `git apply` on the assumption that it was taken against `HEAD`; discarding one taken against the merge-base would undo committed lines.
 
 ## 9. Stage, Commit, Push, Pull
 
@@ -366,7 +373,7 @@ Every SHA that reaches `exec.Command` as a bare revision passes `validSHA` (`^[0
 
 Rather than add two more endpoints, the existing diff and gutter endpoints take an optional `ref`:
 
-- **`ref` empty** — unchanged: the working tree against `s.diffBase` (`HEAD`, or a PR merge-base in review mode).
+- **`ref` empty** — unchanged: the working tree against `s.getDiffBase()` (`HEAD`, a PR merge-base in review mode, or the `-base` merge-base).
 - **`ref=<sha>`** — that commit's own diff, via `gitDiffCommit`/`gitHunksCommit`. The working tree is not consulted at all, so the result is frozen no matter what is edited afterwards.
 
 `/api/file` takes the same parameter, for one reason: a file the commit **deleted** has nothing on disk, so the existing "does the working tree have a diff for it" check can't vouch for it and the open would 404. With a `ref`, `handleFile` asks whether that commit touched the path instead, and returns the same zero-line `deleted: true` document a working-tree deletion produces.

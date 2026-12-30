@@ -118,7 +118,21 @@ export function updateGitPanel(payload) {
     branchEl.title = branch;
   }
   const staged = payload?.staged ? Object.keys(payload.staged).length : 0;
-  const changed = payload?.gitChanges ?? (payload?.statuses ? Object.keys(payload.statuses).length : (S.meta?.gitChanges || 0));
+  const baseEl = $('#git-base');
+  if (baseEl) {
+    const base = S.meta?.base;
+    baseEl.hidden = !base;
+    if (base) {
+      const at = base.commit.slice(0, 7);
+      baseEl.textContent = 'vs ' + base.ref + (base.stale ? ' (gone)' : '');
+      baseEl.title = base.stale
+        ? `${base.ref} no longer resolves to a commit this branch shares history with, so changes are still measured from ${at}`
+        : `Changes since ${at}, the merge-base with ${base.ref}`;
+    }
+  }
+  // Under -base the changed files include committed ones; there is only
+  // something to commit in those that also differ from HEAD.
+  const changed = S.meta?.base ? Object.keys(payload?.yourStatuses || {}).length : payload?.gitChanges ?? (payload?.statuses ? Object.keys(payload.statuses).length : (S.meta?.gitChanges || 0));
   const countsEl = $('#git-counts');
   if (countsEl) {
     countsEl.textContent = changed ? staged + ' / ' + changed + ' staged' : '';

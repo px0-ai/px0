@@ -62,6 +62,13 @@ export const DEFAULT_TIPS = [
     shortcut: "Mod+D"
   },
   {
+    id: "base-branch-diff",
+    title: "Review a Branch Against Its Base",
+    category: "Git",
+    tag: "Diff",
+    content: "Run `px0 -base origin/dev .` to see everything your branch changes since it left `origin/dev`, committed or not. It works with any Git host and needs no pull request."
+  },
+  {
     id: "pr-scope-toggle",
     title: "Scoped Review: PR Changes vs Yours",
     category: "Git",

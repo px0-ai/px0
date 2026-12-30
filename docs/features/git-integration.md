@@ -84,6 +84,24 @@ When you've made several commits locally and want to read them over before sendi
 3. Click it to expand the files it touched, then click a file to read that commit's diff — just that commit's, unaffected by anything you've edited since.
 4. Fix anything that needs fixing, commit again (the list updates itself), and click **Push**. The section empties as the commits land.
 
+### Reviewing a Whole Branch Against Its Base
+Once a branch is committed and pushed, its working tree is clean and nothing is unpushed. To read everything it changes, name the branch it will merge into:
+
+```bash
+git fetch origin
+px0 -base origin/dev .
+```
+
+- The changed-files tree, diffs and gutter are measured from the merge-base of `HEAD` and `origin/dev`, like `git diff --merge-base origin/dev`. They cover committed and uncommitted changes, plus untracked files. Commits that landed on `dev` after you branched are left out.
+- The Git panel names the base next to the branch: `feature vs origin/dev`.
+- If an uncommitted edit puts a file back as it was at the merge-base, its diff shows that edit against `HEAD`, so you can still review it before committing.
+- A file the branch renamed is listed as `R`, and its diff shows the whole file as added.
+- Any branch, tag or commit works. px0 only reads refs you already have and never fetches or updates them, so this works with any Git host (AWS CodeCommit, Azure DevOps, a bare repository over SSH) and needs no token.
+- Stage ticks appear only on files with uncommitted changes, and committing works as usual. **Stage**, **Unstage** and **Discard** on single hunks are not offered, because a hunk here can contain lines that are already committed.
+- The merge-base is worked out again when you commit, rebase, merge, fetch or switch branches. If the base branch is deleted while px0 is open, the Git panel marks it `(gone)` and keeps the last merge-base. A hash or an expression such as `HEAD~3` stays on the commit it named when px0 started.
+
+Flags go before the path. `-base` is for local directories: a pull request opened by URL is already compared with its own base branch.
+
 ### Catching Up With a Moving Remote
 When a teammate (or CI) has pushed new commits to the branch you're reviewing:
 1. Click **Pull** in the git panel.
@@ -144,6 +162,7 @@ Git behavior can be customized in Settings (`Cmd/Ctrl+,`):
 - **Diff Editor: Ignore Trim Whitespace** (`diffEditor.ignoreTrimWhitespace`): Ignore leading and trailing whitespace diffs (defaults to `true`).
 - **Commit Message Instructions** (`git.commitMessageInstruction`): Free-text instructions appended to the prompt **Commit with AI** sends to your coding harness (e.g. *"Follow Conventional Commits"* or *"Reference the ticket number in the branch name"*). Defaults to empty. This setting renders as a multi-line textarea in the Settings UI.
 - **Coding Harness & Model**: **Commit with AI** uses the same globally selected harness and model as inline agent edits (`agent.harness`, and its persisted model) — see [Editing with Coding Agents](agent-editing.md).
+- **CLI Flag `-base <ref>`**: Measure changes from the merge-base with a branch, tag or commit instead of `HEAD` (`px0 -base origin/dev .`). See [Reviewing a Whole Branch Against Its Base](#reviewing-a-whole-branch-against-its-base).
 - **CLI Flag `-no-git`**: Launch px0 with Git features completely disabled (`px0 -no-git`) for environments where Git is not installed or when viewing plain directory archives.
 - **CLI Flag `-no-agent`**: Disables **Commit with AI** along with every other coding-harness feature; Stage/Commit/Push/Pull remain available since they never invoke a harness.
 

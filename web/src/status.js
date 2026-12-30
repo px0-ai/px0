@@ -56,7 +56,7 @@ export function updateStatus() {
       btn.classList.toggle('disabled', !hasDiff);
       btn.classList.toggle('on', hasDiff && isDiffOn);
       btn.title = hasDiff
-        ? withKeys(`Show changes against HEAD, ${currentLayout === 'unified' ? 'unified' : 'split'} ({Mod+D})`)
+        ? withKeys(`Show changes against ${S.meta?.base?.ref || 'HEAD'}, ${currentLayout === 'unified' ? 'unified' : 'split'} ({Mod+D})`)
         : 'There are no git modified files.';
     }
     const srcBtn = $('#diff-source');

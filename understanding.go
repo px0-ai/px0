@@ -422,7 +422,7 @@ func (s *Server) collectReviewTargets() (targets []struct{ path, status string }
 		for path, status := range s.ix.GitStatusMap() {
 			targets = append(targets, struct{ path, status string }{path: path, status: status})
 		}
-		if len(targets) == 0 && gitAvailable(root) {
+		if len(targets) == 0 && s.ix.BaseInfo() == nil && gitAvailable(root) {
 			if upstream := gitUpstreamRef(root); upstream != "" {
 				if ahead, _, hasUpstream := gitAheadBehind(root); hasUpstream && ahead > 0 {
 					if cfList := gitRangeFiles(root, upstream, "HEAD"); len(cfList) > 0 {

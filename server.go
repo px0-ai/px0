@@ -73,7 +73,7 @@ type Server struct {
 	threads   *threadManager    // nil unless editing is wired: threads run on the same harness
 	pr        *prSession        // nil unless main launched this process as `px0 pr ...`
 	prRefMu   sync.RWMutex      // guards diffBase and prHeadSHA
-	diffBase  string            // ref /api/diff and /api/gutter diff against; "HEAD" unless in PR mode
+	diffBase  string            // ref /api/diff and /api/gutter diff against; "HEAD" unless in PR mode; -base overrides it (getDiffBase)
 	prHeadSHA string            // PR mode only: the checked-out PR head commit. Frozen boundary between
 	// the PR's own diff (diffBase..prHeadSHA) and the reviewer's local edits
 	// since checkout (prHeadSHA..working tree); refreshed on Pull.
@@ -106,9 +106,29 @@ func (s *Server) EndStreams() {
 }
 
 func (s *Server) getDiffBase() string {
+	// Under -base the index owns the base: it follows HEAD and the ref.
+	if s.ix != nil {
+		if b := s.ix.BaseInfo(); b != nil {
+			return b.Commit
+		}
+	}
 	s.prRefMu.RLock()
 	defer s.prRefMu.RUnlock()
 	return s.diffBase
+}
+
+// localDiff is what /api/diff and /api/gutter show for a file on disk: its
+// changes since the diff base. Under -base an uncommitted edit can put a file
+// back as it was at the base. That edit is still there to review and commit, so
+// it is shown against HEAD instead (undoes) rather than as nothing at all.
+func (s *Server) localDiff(rel string) (diff string, undoes bool) {
+	root := s.ix.Root()
+	diff = gitDiffAgainst(root, rel, s.getDiffBase())
+	if diff == "" && s.ix.BaseInfo() != nil {
+		diff = gitDiffAgainst(root, rel, "HEAD")
+		undoes = diff != ""
+	}
+	return diff, undoes
 }
 
 func (s *Server) getPRHeadSHA() string {
@@ -985,6 +1005,9 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	if s.pr != nil {
 		meta["pr"] = s.pr.metaMap(s.ix.PRFiles())
 	}
+	if b := s.ix.BaseInfo(); b != nil {
+		meta["base"] = b
+	}
 	writeJSON(w, meta)
 }
 
@@ -1644,7 +1667,8 @@ func (s *Server) handleFSNew(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleDiff returns the unified diff of a file against HEAD. available is false
+// handleDiff returns the unified diff of a file against HEAD, or against the
+// merge-base with the -base ref when px0 was given one. available is false
 // (with an empty diff and 200) when git is off/absent or the file is unchanged.
 //
 // In a PR review session, "diff" stays the full merge-base..working-tree diff
@@ -1683,7 +1707,7 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	diffBase := s.getDiffBase()
 	prHeadSHA := s.getPRHeadSHA()
-	diff := gitDiffAgainst(s.ix.Root(), rel, diffBase)
+	diff, undoes := s.localDiff(rel)
 	if ui.Verbose {
 		status := "clean"
 		if diff != "" {
@@ -1697,6 +1721,9 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		"path":  rel,
 		"diff":  diff,
 		"hunks": render.HighlightDiff(rel, diff),
+	}
+	if undoes {
+		resp["undoes"] = true
 	}
 	if s.pr != nil {
 		prDiff := gitDiffBetween(s.ix.Root(), rel, diffBase, prHeadSHA)
@@ -1724,7 +1751,8 @@ func (s *Server) handleGutter(w http.ResponseWriter, r *http.Request) {
 	if ref := r.URL.Query().Get("ref"); ref != "" {
 		added, modified, deleted = gitHunksCommit(s.ix.Root(), rel, ref)
 	} else {
-		added, modified, deleted = gitHunksAgainst(s.ix.Root(), rel, s.getDiffBase())
+		diff, _ := s.localDiff(rel)
+		added, modified, deleted = parseDiffHunks(diff)
 	}
 	nz := func(v []int) []int { // marshal as [] not null
 		if v == nil {

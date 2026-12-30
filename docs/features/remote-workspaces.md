@@ -80,6 +80,7 @@ px0 -base-path /rev-123/ -host 0.0.0.0 -port 7777 ~/workspace
 | `-no-open` | `false` | Suppress automatic browser launch (ideal for servers) |
 | `-no-lsp` | `false` | Disable Language Server discovery |
 | `-no-git` | `false` | Disable Git status checks and diff viewing |
+| `-base R` | none | Show changes since the merge-base with branch, tag or commit `R` instead of `HEAD` (see [Git integration](git-integration.md#reviewing-a-whole-branch-against-its-base)) |
 | `-agent H` | none | Pin active coding agent harness for session |
 | `-no-agent` | `false` | Disable coding agent editing features entirely |
 | `-verbose` | `false` | Log every HTTP request, searches, symbols, and agent prompts to terminal |

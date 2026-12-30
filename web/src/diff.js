@@ -112,6 +112,7 @@ async function drawDiff(d, force = false) {
       if ((d.diffRef || '') !== ref || (d.diffBase || '') !== base) return;
       d.diffText = j.diff || '';
       d.diffHunks = j.hunks || parseDiff(d.diffText);
+      d.diffUndoes = !!j.undoes;
       // In a PR review session the server also splits the diff at the PR's
       // checked-out head commit: prDiff is the PR's own change (frozen since
       // checkout/last Pull), yourDiff is whatever the reviewer has edited or
@@ -219,11 +220,17 @@ function renderDiff(d) {
     if (!d.diffHunks || !d.diffHunks.length) {
       const p = document.createElement('div');
       p.className = 'diff-empty';
-      p.textContent = 'No changes against HEAD.';
+      p.textContent = 'No changes against ' + (S.meta?.base?.ref || 'HEAD') + '.';
       diffContent.append(p);
       return;
     }
-    appendHunks(frag, d.diffHunks, d.diffMode, true, true);
+    const base = S.meta?.base;
+    if (base && d.diffUndoes) {
+      frag.append(sectionNote('This file is back to how it is at the merge-base with ' + base.ref + '. Below is the uncommitted edit that undoes the branch\u2019s change, against HEAD.'));
+    }
+    // Stage, Unstage and Discard act on hunks against HEAD. Under -base a hunk
+    // can hold committed lines, and discarding it would undo them.
+    appendHunks(frag, d.diffHunks, d.diffMode, true, !base || d.diffUndoes);
   }
   diffContent.append(frag);
   syncDiffAgentTargets();

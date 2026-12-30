@@ -2305,3 +2305,337 @@ func TestGitStatusPartialAfterStaging(t *testing.T) {
 		t.Fatalf("restaged: partial still set")
 	}
 }
+
+// baseRefRepo is a feature branch forked from dev, with one commit of its own,
+// checked out; dev has since moved on.
+func baseRefRepo(t *testing.T) (root, fork string, write func(rel, body string)) {
+	t.Helper()
+	if !gitInstalled() {
+		t.Skip("git not installed")
+	}
+	root = t.TempDir()
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	write = func(rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitTestRun(t, root, "init", "-b", "dev")
+	gitTestRun(t, root, "config", "user.name", "test")
+	gitTestRun(t, root, "config", "user.email", "test@example.com")
+	gitTestRun(t, root, "config", "commit.gpgsign", "false")
+	write("a.txt", "one\ntwo\nthree\n")
+	write("gone.txt", "gone\n")
+	write("same.txt", "same\n")
+	gitTestRun(t, root, "add", ".")
+	gitTestRun(t, root, "commit", "-m", "fork point")
+	fork = strings.TrimSpace(gitTestRun(t, root, "rev-parse", "HEAD"))
+
+	gitTestRun(t, root, "checkout", "-b", "feature")
+	write("a.txt", "one\nTWO\nthree\n")
+	write("new.txt", "new\n")
+	gitTestRun(t, root, "rm", "-q", "gone.txt")
+	gitTestRun(t, root, "add", ".")
+	gitTestRun(t, root, "commit", "-m", "feature work")
+
+	gitTestRun(t, root, "checkout", "-q", "dev")
+	write("devonly.txt", "landed on dev after the fork\n")
+	gitTestRun(t, root, "add", ".")
+	gitTestRun(t, root, "commit", "-m", "dev moves on")
+	gitTestRun(t, root, "checkout", "-q", "feature")
+	return root, fork, write
+}
+
+func TestBaseRefReviewsWholeBranch(t *testing.T) {
+	root, fork, write := baseRefRepo(t)
+	ix := NewIndex(root)
+	if err := ix.SetBaseRef("dev"); err != nil {
+		t.Fatal(err)
+	}
+	ix.Build()
+	srv := NewServer(ix, newLSPManager(root, false))
+	defer srv.gitWatcher.Stop()
+
+	get := func(url string, into any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", url, w.Code, w.Body.String())
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), into); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var meta struct {
+		Base     BaseInfo `json:"base"`
+		GitFiles []string `json:"gitFiles"`
+	}
+	get("/api/meta", &meta)
+	if meta.Base != (BaseInfo{Ref: "dev", Commit: fork}) {
+		t.Errorf("meta base = %+v, want dev at the fork point %s", meta.Base, fork)
+	}
+
+	// Committed work shows up though the tree is clean, dev's own does not,
+	// and none of it is offered as something left to stage.
+	p := srv.gitWatcher.Refresh()
+	want := map[string]string{"a.txt": "M", "new.txt": "A", "gone.txt": "D"}
+	if !reflect.DeepEqual(p.Statuses, want) {
+		t.Errorf("statuses = %v, want %v", p.Statuses, want)
+	}
+	if len(p.YourStatuses) != 0 {
+		t.Errorf("a clean tree has uncommitted files: %v", p.YourStatuses)
+	}
+
+	// An uncommitted edit joins the committed one in a single diff.
+	write("a.txt", "one\nTWO\nthree\nfour\n")
+	write("same.txt", "changed\n")
+	p = srv.gitWatcher.Refresh()
+	if want := map[string]string{"a.txt": "M", "same.txt": "M"}; !reflect.DeepEqual(p.YourStatuses, want) {
+		t.Errorf("uncommitted = %v, want %v", p.YourStatuses, want)
+	}
+	if len(p.Statuses) != 4 {
+		t.Errorf("statuses = %v, want 4 files", p.Statuses)
+	}
+	// The first build has to know what is uncommitted too: the tree is drawn from it.
+	fresh := NewIndex(root)
+	if err := fresh.SetBaseRef("dev"); err != nil {
+		t.Fatal(err)
+	}
+	fresh.Build()
+	kids, _ := fresh.Children("")
+	for _, k := range kids {
+		if want := p.YourStatuses[k.Path]; k.YourStatus != want {
+			t.Errorf("%s: YourStatus after Build = %q, want %q", k.Path, k.YourStatus, want)
+		}
+	}
+	var diff struct {
+		Diff      string `json:"diff"`
+		Available bool   `json:"available"`
+	}
+	get("/api/diff?path=a.txt", &diff)
+	if !strings.Contains(diff.Diff, "-two\n+TWO\n") || !strings.Contains(diff.Diff, "+four\n") {
+		t.Errorf("diff misses committed or uncommitted lines:\n%s", diff.Diff)
+	}
+	get("/api/diff?path=gone.txt", &diff)
+	if !diff.Available {
+		t.Error("no diff for a file the branch deleted")
+	}
+	var gutter struct {
+		Added, Modified []int
+	}
+	get("/api/gutter?path=a.txt", &gutter)
+	if !reflect.DeepEqual(gutter.Modified, []int{2}) || !reflect.DeepEqual(gutter.Added, []int{4}) {
+		t.Errorf("gutter = %+v, want line 2 modified and line 4 added", gutter)
+	}
+}
+
+func TestBaseRefFollowsHistory(t *testing.T) {
+	root, fork, write := baseRefRepo(t)
+	ix := NewIndex(root)
+	if err := ix.SetBaseRef("dev"); err != nil {
+		t.Fatal(err)
+	}
+	ix.Build()
+	srv := NewServer(ix, newLSPManager(root, false))
+	defer srv.gitWatcher.Stop()
+	srv.gitWatcher.Refresh()
+
+	write("a.txt", "one\nTWO\nTHREE\n")
+	gitTestRun(t, root, "commit", "-am", "more work")
+	if p := srv.gitWatcher.Refresh(); p.Base == nil || p.Base.Commit != fork {
+		t.Fatalf("a commit moved the base to %+v, want it still at %s", p.Base, fork)
+	}
+
+	gitTestRun(t, root, "merge", "-q", "--no-edit", "dev")
+	dev := strings.TrimSpace(gitTestRun(t, root, "rev-parse", "dev"))
+	p, changed := srv.gitWatcher.refreshInternal(true)
+	if p.Base.Commit != dev || !changed {
+		t.Fatalf("after merging dev: base = %+v changed = %v, want %s and a broadcast", p.Base, changed, dev)
+	}
+	if srv.getDiffBase() != dev {
+		t.Errorf("server still diffs against %s", srv.getDiffBase())
+	}
+	if _, ok := p.Statuses["devonly.txt"]; ok {
+		t.Error("dev's own file is listed as a change on the branch")
+	}
+
+	if _, changed := srv.gitWatcher.refreshInternal(true); changed {
+		t.Error("an unchanged base is broadcast again")
+	}
+
+	// A fetch moves only the ref: dev now contains the branch's work.
+	head := strings.TrimSpace(gitTestRun(t, root, "rev-parse", "HEAD"))
+	gitTestRun(t, root, "update-ref", "refs/heads/dev", head)
+	p, changed = srv.gitWatcher.refreshInternal(true)
+	if p.Base.Commit != head || !changed || len(p.Statuses) != 0 {
+		t.Errorf("after dev caught up: base = %+v changed = %v statuses = %v", p.Base, changed, p.Statuses)
+	}
+	gitTestRun(t, root, "update-ref", "refs/heads/dev", dev)
+	srv.gitWatcher.Refresh()
+
+	// Losing the ref mid-session keeps the last base rather than an empty view.
+	gitTestRun(t, root, "branch", "-D", "dev")
+	p, changed = srv.gitWatcher.refreshInternal(true)
+	if *p.Base != (BaseInfo{Ref: "dev", Commit: dev, Stale: true}) || !changed || p.Statuses["a.txt"] != "M" {
+		t.Errorf("after deleting dev: base = %+v changed = %v statuses = %v", p.Base, changed, p.Statuses)
+	}
+	gitTestRun(t, root, "branch", "dev", dev)
+	if p := srv.gitWatcher.Refresh(); p.Base.Stale {
+		t.Error("base still stale after dev came back")
+	}
+}
+
+// Letters under -base describe the branch's whole change, not just the part
+// that is uncommitted.
+func TestBaseRefStatusLetters(t *testing.T) {
+	root, _, write := baseRefRepo(t)
+	if err := os.Symlink("same.txt", filepath.Join(root, "link")); err != nil {
+		t.Skip("no symlinks")
+	}
+	gitTestRun(t, root, "checkout", "-q", "dev")
+	gitTestRun(t, root, "add", "link")
+	gitTestRun(t, root, "commit", "-m", "link")
+	gitTestRun(t, root, "checkout", "-q", "feature")
+	gitTestRun(t, root, "merge", "-q", "--no-edit", "dev")
+	os.Remove(filepath.Join(root, "link"))
+	write("link", "a real file now\n")
+	gitTestRun(t, root, "commit", "-am", "typechange")
+
+	write("new.txt", "new\nedited again\n")   // added on the branch, edited since
+	write("a.txt", "one\ntwo\nthree\n")       // changed on the branch, put back since
+	write("same.txt", "changed\n")            // only uncommitted
+	write("untracked.txt", "not added yet\n") // never in git
+	ix := NewIndex(root)
+	if err := ix.SetBaseRef("dev"); err != nil {
+		t.Fatal(err)
+	}
+	ix.Build()
+	want := map[string]string{
+		"new.txt": "A", "a.txt": "M", "same.txt": "M", "untracked.txt": "U", "gone.txt": "D", "link": "M",
+	}
+	if got := ix.GitStatusMap(); !reflect.DeepEqual(got, want) {
+		t.Errorf("statuses = %v, want %v", got, want)
+	}
+
+	// a.txt matches the base again, so its diff is the edit that undid it. The
+	// file, diff and gutter endpoints must agree or open tabs repaint forever.
+	srv := NewServer(ix, newLSPManager(root, false))
+	defer srv.gitWatcher.Stop()
+	for url, want := range map[string]string{
+		"/api/diff?path=a.txt":   `"undoes":true`,
+		"/api/gutter?path=a.txt": `"available":true`,
+		"/api/file?path=a.txt":   `"diffAvailable":true`,
+	} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s has no %s: %s", url, want, w.Body.String())
+		}
+	}
+	if diff, undoes := srv.localDiff("new.txt"); undoes || !strings.Contains(diff, "+edited again") {
+		t.Errorf("new.txt: undoes = %v, diff:\n%s", undoes, diff)
+	}
+}
+
+func TestBaseRefPinsExpressions(t *testing.T) {
+	root, fork, write := baseRefRepo(t)
+	ix := NewIndex(root)
+	if err := ix.SetBaseRef("HEAD~1"); err != nil {
+		t.Fatal(err)
+	}
+	ix.Build()
+	write("a.txt", "one\nTWO\nTHREE\n")
+	gitTestRun(t, root, "commit", "-am", "more work")
+	ix.UpdateGitStatus()
+	if b := ix.BaseInfo(); *b != (BaseInfo{Ref: "HEAD~1", Commit: fork}) {
+		t.Errorf("base = %+v, want it pinned at %s", b, fork)
+	}
+}
+
+func TestBaseRefErrors(t *testing.T) {
+	root, _, _ := baseRefRepo(t)
+	gitTestRun(t, root, "checkout", "-q", "--orphan", "island")
+	gitTestRun(t, root, "commit", "-m", "unrelated history")
+	gitTestRun(t, root, "checkout", "-q", "feature")
+	for ref, want := range map[string]string{
+		"origin/nope": "not a commit",
+		"--all":       "not a commit",
+		"dev..":       "not a commit",
+		"island":      "no common ancestor",
+	} {
+		ix := NewIndex(root)
+		if err := ix.SetBaseRef(ref); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("SetBaseRef(%q) = %v, want %q", ref, err, want)
+		}
+		if ix.BaseInfo() != nil {
+			t.Errorf("SetBaseRef(%q) failed but left a base", ref)
+		}
+	}
+
+	empty := t.TempDir()
+	gitTestRun(t, empty, "init")
+	if err := NewIndex(empty).SetBaseRef("dev"); err == nil || !strings.Contains(err.Error(), "no commits") {
+		t.Errorf("SetBaseRef in an empty repository = %v", err)
+	}
+}
+
+// TestBaseFlag runs the real binary: the flag's refusals and its choice of
+// workspace all live in main.
+func TestBaseFlag(t *testing.T) {
+	root, fork, _ := baseRefRepo(t)
+	newTestStore(t) // keeps the opened directory out of the real recents
+	exe := filepath.Join(t.TempDir(), "px0")
+	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	px0 := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(exe, append([]string{"-no-open", "-no-update", "-no-telemetry", "-no-agent", "-no-lsp", "-port", "0"}, args...)...)
+		cmd.Dir = root
+		return cmd
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-base", "", "."}, "needs a branch"},
+		{[]string{"-base", "nope", "."}, "not a commit"},
+		{[]string{"-base", "dev", "-no-git", "."}, "git is required"},
+		{[]string{"-base", "dev", "https://github.com/o/r/pull/1"}, "its own base branch"},
+		{[]string{"-base", "dev", t.TempDir()}, "not inside a git repository"},
+	} {
+		out, err := px0(tc.args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), tc.want) {
+			t.Errorf("px0 %q: err = %v, output %q, want %q", tc.args, err, out, tc.want)
+		}
+	}
+
+	// Without a path it opens the current directory, not the workbench.
+	cmd := px0("-base", "dev")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	stop := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+	defer stop.Stop()
+	defer cmd.Process.Kill()
+	var seen strings.Builder
+	for sc := bufio.NewScanner(stdout); sc.Scan(); {
+		seen.WriteString(sc.Text() + "\n")
+		if strings.Contains(sc.Text(), "merge-base "+fork[:7]) {
+			return
+		}
+		if strings.Contains(sc.Text(), "ctrl-c") {
+			break
+		}
+	}
+	t.Errorf("no base line for %s in:\n%s", fork[:7], seen.String())
+}
