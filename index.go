@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,6 +56,10 @@ type Index struct {
 	gitPartialMap    map[string]bool
 	gitYourStatusMap map[string]string
 	diffBase         string
+	baseRef          string // -base: the ref diffBase is HEAD's merge-base with; empty otherwise
+	baseRev          string // what baseRef is resolved from: itself, or a commit if it is no named ref
+	baseStale        bool   // baseRef stopped resolving, so diffBase is the last one that did
+	baseTips         string // the HEAD and baseRef commits diffBase was last worked out from
 	prHead           string
 	prFiles          map[string]string
 	pushedHead       string // PR mode: remote branch tip as of the last push; bounds "unpushed"
@@ -76,11 +81,103 @@ func (ix *Index) SetDiffBase(base string) {
 	ix.mu.Unlock()
 }
 
-// DiffBase returns the current git diff base ref (e.g. "HEAD" or PR merge-base).
+// DiffBase returns the current git diff base ref (e.g. "HEAD", or the PR or -base merge-base).
 func (ix *Index) DiffBase() string {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	return ix.diffBase
+}
+
+// BaseInfo is what a -base session measures local changes from.
+type BaseInfo struct {
+	Ref    string `json:"ref"`             // as given on the command line, e.g. "origin/dev"
+	Commit string `json:"commit"`          // merge-base of Ref and HEAD
+	Stale  bool   `json:"stale,omitempty"` // Ref no longer resolves; Commit is the last merge-base
+}
+
+// SetBaseRef makes ref's merge-base with HEAD the diff base, so statuses and
+// diffs cover the whole branch instead of only uncommitted work.
+func (ix *Index) SetBaseRef(ref string) error {
+	// A branch or tag is followed as it moves. Anything else is pinned, or
+	// HEAD~3 would slide forward with every commit and drop one from view.
+	rev := ref
+	if !gitIsNamedRef(ix.root, ref) {
+		rev = gitCommitSHA(ix.root, ref)
+	}
+	if err := ix.resolveBase(ref, rev); err != nil {
+		return err
+	}
+	ix.mu.Lock()
+	ix.baseRef, ix.baseRev = ref, rev
+	ix.mu.Unlock()
+	return nil
+}
+
+// BaseInfo returns the -base ref and its current merge-base, or nil without one.
+func (ix *Index) BaseInfo() *BaseInfo {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	if ix.baseRef == "" {
+		return nil
+	}
+	return &BaseInfo{Ref: ix.baseRef, Commit: ix.diffBase, Stale: ix.baseStale}
+}
+
+// refreshBase re-resolves the -base ref. One that stops resolving (deleted,
+// pruned) keeps the last merge-base, marked stale so the UI can say so.
+func (ix *Index) refreshBase() {
+	ix.mu.RLock()
+	ref, rev := ix.baseRef, ix.baseRev
+	ix.mu.RUnlock()
+	if ref == "" {
+		return
+	}
+	err := ix.resolveBase(ref, rev)
+	ix.mu.Lock()
+	ix.baseStale = err != nil
+	ix.mu.Unlock()
+}
+
+// resolveBase points diffBase at the merge-base of HEAD and rev. Commits,
+// rebases, branch switches and fetches all move it, so it runs with every git
+// status; the history walk is skipped while both tips are where they were.
+// ref is what errors call it.
+func (ix *Index) resolveBase(ref, rev string) error {
+	head := gitCommitSHA(ix.root, "HEAD")
+	if head == "" {
+		return fmt.Errorf("%s has no commits to compare", ix.root)
+	}
+	tip := gitCommitSHA(ix.root, rev)
+	if tip == "" {
+		return fmt.Errorf("%q is not a commit in this repository (fetch it first if it is a remote branch)", ref)
+	}
+	tips := head + " " + tip
+	ix.mu.RLock()
+	unchanged := tips == ix.baseTips
+	ix.mu.RUnlock()
+	if unchanged {
+		return nil
+	}
+	mergeBase := gitMergeBase(ix.root, head, tip)
+	if mergeBase == "" {
+		return fmt.Errorf("%q and HEAD have no common ancestor (a shallow clone may need more history)", ref)
+	}
+	ix.mu.Lock()
+	ix.diffBase, ix.baseTips = mergeBase, tips
+	ix.mu.Unlock()
+	return nil
+}
+
+// yourBase is the commit "your" changes are told apart from the rest at: the
+// PR head in PR review, HEAD under -base (yours are the uncommitted ones), and
+// empty when every status is already relative to HEAD.
+func (ix *Index) yourBase() string {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	if ix.baseRef != "" {
+		return "HEAD"
+	}
+	return ix.prHead
 }
 
 // SetPRHead stores the checked-out PR head commit SHA in PR review mode.
@@ -374,7 +471,7 @@ func (ix *Index) Build() {
 	// git status complete, statuses are overlaid across all nodes before readyCh
 	// closes.
 	base := ix.DiffBase()
-	head := ix.PRHead()
+	head := ix.yourBase()
 	type gitRes struct {
 		gs           map[string]string
 		staged       map[string]bool
@@ -686,8 +783,9 @@ func (ix *Index) UpdateGitStatus() (count int, files []string, changed bool, sta
 		return 0, nil, false, nil, nil, nil, nil, nil
 	}
 
+	ix.refreshBase()
 	base := ix.DiffBase()
-	head := ix.PRHead()
+	head := ix.yourBase()
 	gs, sg, pt, ys := gitStatusAndStagedAgainst(ix.root, base, head)
 	if gs == nil {
 		gs = map[string]string{}
@@ -954,4 +1052,3 @@ func (ix *Index) TouchPath(rel string) {
 		}
 	}
 }
-

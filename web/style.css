@@ -459,6 +459,8 @@ a.cc-who:hover { color: var(--accent-fg); }
 .git-panel-icon { flex: none; color: var(--accent); opacity: .85; }
 .git-panel-head .grow { flex: 1; min-width: 0; }
 .git-branch { font: 600 12px var(--ui); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-base { font: 12px var(--ui); color: var(--dim); flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-base[hidden] { display: none; }
 .git-counts { font: 11px var(--mono); color: var(--faint); flex: none; }
 .git-panel-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; }
 .git-commit-msg {

@@ -133,6 +133,9 @@ export async function handleGitStatus(data) {
   if (S.meta && data.git !== undefined) S.meta.git = !!data.git;
   if (data.gitChanges !== undefined) S.meta.gitChanges = data.gitChanges;
   if (data.gitFiles !== undefined) S.meta.gitFiles = data.gitFiles;
+  // -base: a rebase, merge or branch switch moved the commit diffs start from.
+  const baseMoved = !!(S.meta?.base && data.base && S.meta.base.commit !== data.base.commit);
+  if (data.base) S.meta.base = data.base;
 
   // Before the Git-view check below: committing empties the tree but fills the
   // Unpushed section, and pushing empties that in turn, so whether Git view
@@ -193,7 +196,10 @@ export async function handleGitStatus(data) {
     return code && code !== 'U';
   });
 
-  if (anyTabModified) {
+  if (baseMoved) {
+    // Every open diff and gutter is stale, even where the file itself is not.
+    await reloadOpenTabs();
+  } else if (anyTabModified) {
     // In-place reload of open tabs updates file lines, syntax highlighting, and diff view live
     await reloadOpenTabs({ onlyIfChanged: true });
   } else {

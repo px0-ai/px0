@@ -65,6 +65,9 @@ px0 .
 px0 ~/workspace/project
 px0 main.go:42
 
+# Review everything your branch changes relative to another branch, on any Git host
+px0 -base origin/dev .
+
 # Review a pull request: GitHub, GitLab, Gitea/Forgejo/Codeberg, or Bitbucket Cloud
 # (first time? see docs/features/pr-review-getting-started.md)
 px0 https://github.com/owner/repo/pull/123
