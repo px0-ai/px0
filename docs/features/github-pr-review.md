@@ -64,6 +64,18 @@ From inside a running px0 browser session, the Command Palette (`Cmd/Ctrl+K` →
 
 ---
 
+## Compact Top PR Strip & Live CI Checks
+
+In PR mode, px0 renders a single-line **PR Context Strip** directly in the top bar—keeping the full viewport clear for reading, walkthroughs, and diffs:
+
+* **`#N Title`:** Click to open the **PR Description popover**, showing the author, branch refs (`base ← head`), rendered Markdown description (with Mermaid & image support), and a direct link to the forge.
+* **CI Checks Pill (`✓ 11/12` / `✗ 1 failed · 5/6` / `◌ running`):** Backed by `GET /api/pr/checks` across GitHub (Check Runs + classic Commit Statuses), GitLab (latest MR pipeline jobs), Gitea/Forgejo, and Bitbucket Cloud. Polls automatically every 30 seconds while focused.
+  * Clicking the pill opens the **CI Checks popover**, sorted `failure → pending → success`, with job durations, external links, inline failure log excerpts, and a 1-click **Understand** button on failing checks that traces why the check failed in Code Understanding.
+* **`💬 N` (Comments):** Toggles the PR conversation & inline review comments panel.
+* **`Review ▾`:** Opens the floating **Review & Merge popover** containing your review summary box, **Batch Apply** (dispatch all draft comments to your coding harness), **Submit Review**, **Request Changes**, **Approve**, **Rebase with AI**, and the **Merge / Squash / Rebase** split button.
+
+---
+
 ## Connecting Your Forge
 
 Public repositories open, diff and navigate without any token. Posting comments, submitting reviews, pushing, and merging need one.

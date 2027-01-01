@@ -6,9 +6,9 @@
 
 ---
 
-px0 is a review workbench and speed-first IDE built for AI-generated code. It turns your browser into a zero-latency console with native Git and GitHub integrations, instant search across massive codebases, in-place quick fixes, and seamless handoff to local AI coding harnesses.
+px0 is a code understanding and review workbench built for AI-authored software. It turns your browser into a zero-latency console where you grasp architecture, active changes, and CI health in seconds—and drop straight into verified source or diff tabs whenever you need ground truth.
 
-As AI agents author more code directly from the terminal, engineering productivity is no longer constrained by how fast you type - it is constrained by how fast you can review, navigate, and verify changes. px0 replaces heavy, multi-gigabyte editing suites with an instant, distraction-free environment built specifically for this review loop.
+As AI agents author more code from the terminal, engineering productivity is no longer constrained by how fast you type—it is constrained by how fast you can understand, verify, and ship changes. px0 replaces heavy, multi-gigabyte IDEs with a single static binary built around one unified tab bar: a pinned **workspace overview** alongside instant file, diff, walkthrough, and flow views.
 
 - < 1 ms cold start
 - ~20–30 MB server daemon RAM (~100–180 MB total with browser tab, vs. VS Code's ~1,440 MB)
@@ -19,15 +19,15 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 
 ## Features
 
-- Review workbench: Run `px0` with no arguments to open a unified launchpad on a single port, browse projects, and keep unsubmitted review drafts across sessions.
-- Pull request reviews & Git control: Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs directly (`px0 <pr-url>`), inspect scoped merge-base diffs, draft inline comments, 1-click agentic rebase for conflict resolution, squash and merge, browse commit diffs, and stage, commit, or push from the browser.
+- Instant workspace overview & code understanding: Land directly on a zero-latency overview showing uncommitted or PR changes with plain-English symbol summaries, key entrypoints, and core subsystems. Click any file to inspect its live diff or source in a side-by-side **Code Peek** drawer, or open full file tabs right beside the pinned `px0` tab.
+- Guided Change Walkthroughs & Execution Flows: Explicitly trigger a themed **Change Walkthrough** (Change Brief, Watch-Outs & Risks, Logical Change Themes with Before/After deltas, review progress, and diff hunk peeks) or trace any end-to-end **Execution Flow** as an interactive left-to-right diagram with pseudocode and server-verified line anchors.
+- Blind Commit & Push: Stage all local changes, generate an AI commit message following your configured commit instructions, commit, and push in one click (with click-to-cancel if a harness stalls).
+- Pull request review & live CI checks: Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) via a compact top PR strip—rendered PR description popover, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click agentic rebase, squash/merge, and branch push/pull.
+- Review workbench: Run `px0` with no arguments to open a unified launchpad on a single port showing live branch & local-change status per repo, `+ Launch PR URL` child-process launching, `New tab` support, and persistent recent/pinned workspaces.
 - Multi-turn agent threads: Anchor conversations to code ranges (`Alt+T`), stream live tool execution over Server-Sent Events, queue batch inline edits across files (`Alt+E`), and dispatch to Claude Code, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose.
-- Unpushed commit review: Read the commits your branch is ahead of its tracking branch by, one file diff at a time, before you push them.
-- In-place quick edits: Edit and save a file in the browser (`Cmd/Ctrl+E`, `Cmd/Ctrl+S`) with unsaved-change protection when an agent prompt is overkill.
-- Fast navigation: Fuzzy file search (`Cmd/Ctrl+P`), symbol outline (`Cmd/Ctrl+Shift+O`), and workspace regex search (`Cmd/Ctrl+Shift+F`) in milliseconds.
-- Remote-first: Spin up on any remote server, VM, or container in `< 1 ms` (`-host 0.0.0.0`) with sandboxed traversal guards and origin verification—no SSH keys, tunnels, or remote daemons required.
-- Virtual rendering: Opens 400,000-line files smoothly by mounting only visible rows (~60 DOM rows); frees memory back to the OS after 15 seconds of inactivity.
-- Rich code viewer: 14 built-in themes, rendered Markdown with Mermaid diagrams, CSV/TSV table view, image inspector, and optional zero-config LSP.
+- Fast code navigation & diffs: Fuzzy file search (`Cmd/Ctrl+P`), symbol outline (`Cmd/Ctrl+Shift+O`), workspace regex search (`Cmd/Ctrl+Shift+F`), split/unified diffs with single-hunk staging, and optional zero-config LSP (`F12`, `Shift+F12`, Call Trails, inline diagnostics).
+- Remote-first & lightweight: Spin up on any remote server, VM, or container in `< 1 ms` (`-host 0.0.0.0`) with sandboxed traversal guards and origin verification—virtualized rendering handles 400,000-line files smoothly and frees idle memory automatically.
+- Rich viewers & quick edits: 14 built-in themes, rendered Markdown with Mermaid diagrams, CSV/TSV table view, image inspector, and in-place quick edits (`Cmd/Ctrl+E`, `Cmd/Ctrl+S`).
 
 ## Installation
 

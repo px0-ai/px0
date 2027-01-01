@@ -10,13 +10,14 @@ This directory provides comprehensive documentation for all px0 user-facing feat
 
 | Feature Area | Primary Shortcut | Core Capability | Detailed Guide |
 | :--- | :--- | :--- | :--- |
+| **Code Understanding & Walkthroughs** | `Mod+Shift+U` / `px0` tab | Instant architecture & active changes overview, explicit Change Walkthroughs, interactive verified Execution Flows, side-by-side Diff/Code Peek, and Blind Commit & Push | [Code Understanding](code-understanding.md) |
 | **Fuzzy File Search** | `Cmd/Ctrl+P`, `Cmd/Ctrl+K` | Instant fuzzy path finding across 100,000+ files with recency ranking | [Fuzzy File Search](fuzzy-file-search.md) |
 | **Workspace Search** | `Cmd/Ctrl+Shift+F` | Full-repository literal and regex text search with match previews | [Workspace Search](workspace-search.md) |
 | **Symbol Outline** | `Cmd/Ctrl+Shift+O` | In-file function, class, and struct hierarchy with regex fallback | [Symbol Outline](symbol-outline.md) |
 | **In-File Find & Caret** | `Cmd/Ctrl+F`, `Cmd/Ctrl+G` | Active document search, minimap match markers, and line jumps | [In-File Search](in-file-search.md) |
 | **Git Awareness, Diffs & Stage/Commit/Push/Pull** | `Cmd/Ctrl+D` | Real-time status stream, stat cache fast-path, split / unified diffs with intra-line highlights, single-hunk staging/discard, sidebar panel to stage/commit/push/pull with auto-staging, and AI-powered commit messages and rebase/merge | [Git Integration](git-integration.md) |
-| **Review Workbench** | `px0` | Open any directory or pull request from one page, with folder completion, a folder browser, PRs as worktrees of your existing clone, and persistent recent and pinned workspaces | [Review Workbench](workbench.md) |
-| **Pull Request Review** | `px0 <pr-url>`, `Alt+R` | GitHub, GitLab, Gitea/Forgejo and Bitbucket Cloud: full-tree checkout, merge-base diffing, draft comments with Approve / Request Changes / Comment, AI conflict resolution, merging, and committing/pushing/pulling straight from the checkout | [Pull Request Review](github-pr-review.md) · [Getting Started](pr-review-getting-started.md) |
+| **Review Workbench** | `px0` | Open any directory or pull request from one page, with live per-repo branch/change pills, Current Directory card, `+ Launch PR URL`, `New tab` launching, and persistent recent/pinned workspaces | [Review Workbench](workbench.md) |
+| **Pull Request Review & CI Checks** | `px0 <pr-url>`, `Alt+R` | GitHub, GitLab, Gitea/Forgejo and Bitbucket Cloud: compact top PR strip with rendered description, live CI checks popover + failure tracing, merge-base diffing, draft comments, Approve / Request Changes / Comment, AI conflict resolution, and merging | [Pull Request Review](github-pr-review.md) · [Getting Started](pr-review-getting-started.md) |
 | **Tips & Tricks System** | `?` / `#btn-help` | Interactive floating tip widget, inspector tab, and offline fallbacks for feature discoverability | [Tips System](tips-system.md) |
 | **Direct File Editing** | `Cmd/Ctrl+E`, `Cmd/Ctrl+S` | Edit and save a file in the browser, in-editor find (`Cmd/Ctrl+F`), create new files and folders, word wrap and unsaved-change protection | [File Editing](file-editing.md) |
 | **Coding Agent Editing** | `Alt+E`, Right-click | Delegating edits to Claude Code, Gemini CLI, Cursor Agent, and more | [Agent Editing](agent-editing.md) |
