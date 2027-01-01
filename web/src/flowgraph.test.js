@@ -2,6 +2,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import {
   extractFlowGraph,
+  extractWalkthrough,
   layoutFlowGraph,
   collectConnected,
   parseNodePseudocode,
@@ -87,4 +88,21 @@ test('parseNodePseudocode extracts line anchors cleanly', () => {
   assert.equal(lines[1].startLine, 18);
   assert.equal(lines[1].endLine, 18);
   assert.equal(lines[1].code.trim(), 'emit(x)');
+});
+
+test('extractFlowGraph preserves change, before, and after fields', () => {
+  const raw = '```json\n{"title":"Change Flow","nodes":[{"id":"n1","title":"Check CI","kind":"io","change":"modified","before":"No CI status","after":"Fetches check-runs","file":"forge.go","startLine":10,"endLine":20}],"edges":[]}\n```';
+  const g = extractFlowGraph(raw);
+  assert.equal(g.nodes[0].change, 'modified');
+  assert.equal(g.nodes[0].before, 'No CI status');
+  assert.equal(g.nodes[0].after, 'Fetches check-runs');
+});
+
+test('extractWalkthrough parses themes, hunks, and watchouts cleanly', () => {
+  const raw = '```json\n{"kind":"walkthrough","title":"Add CI Checks","summary":"Adds forge CI checks.","watchouts":[{"severity":"medium","title":"Polling","detail":"Polls every 30s","file":"web/src/pr.js","line":102}],"themes":[{"id":"t1","title":"Backend API","summary":"Adds FetchChecks.","before":"No checks","after":"Normalized checks","files":["forge.go"],"hunks":[{"file":"forge.go","symbol":"FetchChecks()","startLine":10,"endLine":40,"change":"added","note":"Fetches GitHub check-runs"}]}]}\n```';
+  const wt = extractWalkthrough(raw);
+  assert.equal(wt.kind, 'walkthrough');
+  assert.equal(wt.themes.length, 1);
+  assert.equal(wt.themes[0].hunks[0].symbol, 'FetchChecks()');
+  assert.equal(wt.watchouts[0].severity, 'medium');
 });

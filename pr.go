@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"px0/internal/render"
 	"px0/internal/settings"
 )
 
@@ -646,9 +647,17 @@ func (s *Server) prOrFail(w http.ResponseWriter) bool {
 func (p *prSession) metaMap(files map[string]string) map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	bodyHTML := ""
+	if strings.TrimSpace(p.meta.Body) != "" {
+		if rendered, err := render.RenderMarkdown([]byte(p.meta.Body)); err == nil {
+			bodyHTML = rendered
+		}
+	}
 	return map[string]any{
 		"number":          p.meta.Number,
 		"title":           p.meta.Title,
+		"body":            p.meta.Body,
+		"bodyHtml":        bodyHTML,
 		"author":          p.meta.Author,
 		"base":            p.meta.BaseRef,
 		"head":            p.meta.HeadRef,
@@ -663,6 +672,25 @@ func (p *prSession) metaMap(files map[string]string) map[string]any {
 		"url":             p.target.URL,
 		"files":           files,
 	}
+}
+
+func (s *Server) handlePRChecks(w http.ResponseWriter, r *http.Request) {
+	if !s.prOrFail(w) {
+		return
+	}
+	p := s.pr
+	p.mu.Lock()
+	token := p.token
+	headSHA := p.remoteHead()
+	p.mu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	sum, err := p.provider.FetchChecks(ctx, p.target, token, headSHA)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, sum)
 }
 
 func (s *Server) handlePRMeta(w http.ResponseWriter, r *http.Request) {

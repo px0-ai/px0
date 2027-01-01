@@ -17,17 +17,41 @@
 </head>
 <body class="right-hidden threads-hidden">
 <div id="app">
-  <!-- Top Control Bar (Level 1 Menu): Mode toggle + View actions -->
+  <!-- Top Control Bar (Level 1 Menu): Mode toggle + PR strip + View actions -->
   <header id="main-top-bar" class="main-top-bar">
-    <!-- Workplace mode switch: Code and Code Understanding -->
+    <!-- Workplace mode switch: Read and Understand -->
     <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode">
-      <button id="btn-mode-code" class="active" title="Code Mode ({Mod+Shift+C})">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-        <span>Code</span>
+      <button id="btn-mode-code" class="active" title="Read Mode ({Mod+Shift+C})">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        <span>Read</span>
       </button>
-      <button id="btn-mode-understanding" title="Code Understanding ({Mod+Shift+U})">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-        <span>Code Understanding</span>
+      <button id="btn-mode-understanding" title="Understand Mode — Change Walkthrough & Flow Diagrams ({Mod+Shift+U})">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
+        <span>Understand</span>
+        <span id="mode-understand-dot" class="mode-dot" hidden title="Changes ready to walk through"></span>
+      </button>
+    </div>
+
+    <!-- Compact single-line PR Context Strip (shown only in PR mode) -->
+    <div id="pr-top-strip" class="pr-top-strip" hidden>
+      <button id="pr-top-title-btn" class="pr-top-title-btn" type="button" title="View pull request description">
+        <span id="pr-top-num" class="pr-top-num"></span>
+        <span id="pr-top-title" class="pr-top-title"></span>
+      </button>
+      <span id="pr-top-merged" class="pr-merged-badge" hidden>Merged</span>
+      <button id="pr-ci-pill" class="pr-top-pill pr-ci-pill" type="button" title="CI checks & status" hidden>
+        <span id="pr-ci-dot" class="pr-ci-dot"></span>
+        <span id="pr-ci-label">Checks</span>
+        <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
+      </button>
+      <button id="pr-top-comments-btn" class="pr-top-pill" type="button" title="Toggle PR comments">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span id="pr-top-comments-count">0</span>
+      </button>
+      <button id="pr-top-review-btn" class="pr-top-pill pr-top-review-btn" type="button" title="Review, approve, or merge this PR">
+        <span>Review</span>
+        <span id="pr-top-draft-dot" class="pr-top-draft-dot" hidden></span>
+        <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
       </button>
     </div>
 
@@ -98,7 +122,7 @@
   <div id="app-body">
   <!-- SECTION: Sidebar (File explorer tree) -->
   <aside id="side">
-    <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><button id="btn-new-file" class="mini" title="New File" aria-label="New File"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button><button id="btn-new-folder" class="mini" title="New Folder" aria-label="New Folder"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></button><button id="btn-collapse-tree" class="mini" title="Collapse all folders" aria-label="Collapse all folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg></button><button id="btn-expand-tree" class="mini" title="Expand all project folders (ignored folders stay closed)" aria-label="Expand all project folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg></button><button id="btn-reindex" class="mini" title="Re-index"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></span></header>
+    <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><div class="side-more-wrap"><button id="btn-side-more" class="mini" title="Explorer actions" aria-label="Explorer actions" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button><div id="side-more-menu" class="side-more-menu" role="menu" hidden><button id="btn-new-file" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg><span>New File</span></button><button id="btn-new-folder" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg><span>New Folder</span></button><div class="side-more-sep"></div><button id="btn-collapse-tree" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg><span>Collapse all folders</span></button><button id="btn-expand-tree" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg><span>Expand all folders</span></button><div class="side-more-sep"></div><button id="btn-reindex" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Re-index workspace</span></button></div></div></span></header>
     <!-- PR review only (web/src/prscope.js): whole PR vs just your own changes -->
     <div id="scope-bar" class="scope-bar" role="group" aria-label="Changes to show" hidden>
       <button type="button" data-scope="all" class="active" aria-pressed="true" title="Every file this PR changes, plus your edits">PR changes <span id="scope-all-n" class="scope-n">0</span></button>
@@ -335,64 +359,118 @@
       <div id="pr-comment-list" class="pr-comment-list" hidden></div>
     </div>
 
-    <!-- Code Understanding Mode Workspace: Question-driven Flow Threads -->
+    <!-- Understand Mode Workspace: Instant Architecture & Changes Explorer + Deep-Dive Walkthroughs & Flows -->
     <div id="understanding-view" class="understanding-view" hidden>
       <div id="cu-workspace" class="cu-workspace">
         <aside id="cu-thread-rail" class="cu-thread-rail">
           <div class="cu-rail-top">
-            <button type="button" id="cu-new-thread" class="cu-new-btn" title="Start a new Code Understanding flow">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              <span>New Question</span>
+            <button type="button" id="cu-new-thread" class="cu-nav-overview active" title="System & Changes Overview">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+              <span>Overview</span>
             </button>
+          </div>
+          <div class="cu-rail-sec">
+            <span>Walkthroughs &amp; Flows</span>
           </div>
           <div id="cu-thread-list" class="cu-thread-list"></div>
         </aside>
         <div id="cu-main" class="cu-main">
           <header class="cu-header">
             <div class="cu-header-left">
-              <button type="button" id="cu-toggle-rail" class="mini" title="Toggle understanding threads" aria-label="Toggle understanding threads">
+              <button type="button" id="cu-toggle-rail" class="mini" title="Toggle sidebar" aria-label="Toggle sidebar">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
               </button>
-              <span id="cu-active-title" class="cu-active-title">Ask a question</span>
+              <span id="cu-active-title" class="cu-active-title">Overview</span>
               <span id="cu-active-summary" class="cu-active-summary" hidden></span>
             </div>
             <div class="cu-header-right">
               <span id="cu-status-badge" class="cu-status-badge" hidden></span>
               <button type="button" id="cu-cancel-run" class="cu-header-btn" hidden title="Cancel active trace">Cancel</button>
-            </div>
-          </header>
-          <!-- Clean centered question prompt -->
-          <div id="cu-empty" class="cu-empty">
-            <div class="cu-ask-box">
-              <h2>Understand how the code works</h2>
-              <p>Ask a question and trace the end-to-end execution flow, with pseudocode for each step.</p>
-              <div class="cu-ask-form" id="cu-ask-form">
-                <textarea id="cu-ask-input" class="cu-ask-input" rows="2" placeholder="e.g. How does a file change propagate from git status to the sidebar tree?" autocomplete="off"></textarea>
-                <div class="cu-ask-foot">
-                  <div class="cu-ask-agent">
-                    <select class="agent-harness-select" id="cu-ask-harness" title="Coding harness"></select>
-                    <select class="agent-model-select" id="cu-ask-model" title="Model"></select>
-                  </div>
-                  <div class="cu-ask-submit">
-                    <span class="cu-ask-hint"><kbd>Enter</kbd> to trace</span>
-                    <button type="button" id="cu-ask-send" class="cu-btn-primary">Trace Flow</button>
-                  </div>
-                </div>
+              <div class="cu-header-agent" id="cu-ask-form">
+                <select class="agent-harness-select" id="cu-ask-harness" title="Coding harness"></select>
+                <select class="agent-model-select" id="cu-ask-model" title="Model"></select>
               </div>
             </div>
-          </div>
+          </header>
 
-          <!-- Active flow canvas + live tracing state -->
-          <div id="cu-flow-wrap" class="cu-flow-wrap" hidden>
-            <div id="cu-tracing" class="cu-tracing" hidden></div>
-            <div id="cu-flow-viewport" class="cu-flow-viewport" hidden></div>
-            <div id="cu-canvas-toolbar" class="cu-canvas-toolbar" hidden>
-              <button type="button" id="cu-toggle-compact" class="cu-tb-btn" aria-pressed="false" title="Toggle pseudocode beneath boxes">Compact</button>
-              <span class="cu-tb-sep"></span>
-              <button type="button" id="cu-zoom-out" class="cu-tb-btn" title="Zoom out" aria-label="Zoom out">−</button>
-              <button type="button" id="cu-zoom-fit" class="cu-tb-btn" title="Fit flow to view">Fit</button>
-              <button type="button" id="cu-zoom-in" class="cu-tb-btn" title="Zoom in" aria-label="Zoom in">+</button>
+          <!-- Main Split Area: Overview / Walkthrough / Flow Canvas on left, Code/Diff Peek on right -->
+          <div id="cu-flow-wrap" class="cu-flow-wrap">
+            <div class="cu-canvas-pane">
+              <!-- Instant Overview Dashboard (0ms static architecture & live changes map) -->
+              <div id="cu-empty" class="cu-overview">
+                <div class="cu-ov-inner">
+                  <!-- Sleek top command bar to trace any custom execution flow -->
+                  <div class="cu-trace-bar">
+                    <svg class="cu-trace-bar-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
+                    <input id="cu-ask-input" class="cu-trace-bar-input" type="text" placeholder="Trace an execution flow (e.g. HTTP request lifecycle, git sync to sidebar)…" autocomplete="off">
+                    <button type="button" id="cu-ask-send" class="cu-btn-primary cu-trace-bar-btn">Trace Flow</button>
+                  </div>
+
+                  <!-- Active Changes Banner + Instant Changed Files & Symbols (only when changes exist) -->
+                  <section id="cu-ov-changes" class="cu-ov-section" hidden>
+                    <div class="cu-wt-cta">
+                      <div class="cu-wt-cta-info">
+                        <div class="cu-wt-cta-kicker" id="cu-wt-cta-kicker">LOCAL CHANGES</div>
+                        <h2 id="cu-wt-cta-title">Active Changes</h2>
+                        <p id="cu-wt-cta-sub">Inspect changed files &amp; symbols below, or generate a themed AI walkthrough with watch-outs.</p>
+                      </div>
+                      <div class="cu-wt-cta-act">
+                        <button type="button" id="cu-start-walkthrough" class="cu-btn-primary">Generate Walkthrough</button>
+                      </div>
+                    </div>
+                    <div id="cu-ov-changed-list" class="cu-ov-changed-list"></div>
+                  </section>
+
+                  <!-- Codebase Architecture Strip: Languages + Entrypoints -->
+                  <section id="cu-ov-arch" class="cu-ov-section">
+                    <div class="cu-ov-sec-head">
+                      <span class="cu-wt-sec-label">Entrypoints</span>
+                      <div id="cu-ov-langs" class="cu-ov-langs"></div>
+                    </div>
+                    <div id="cu-ov-entrypoints" class="cu-ov-grid"></div>
+                  </section>
+
+                  <!-- Subsystems / Modules Map -->
+                  <section id="cu-ov-mods-sec" class="cu-ov-section">
+                    <div class="cu-ov-sec-head">
+                      <span class="cu-wt-sec-label">Subsystems &amp; Modules</span>
+                      <span id="cu-repo-summary" class="cu-ov-summary-inline"></span>
+                    </div>
+                    <div id="cu-ov-modules" class="cu-ov-grid"></div>
+                  </section>
+                </div>
+              </div>
+
+              <div id="cu-tracing" class="cu-tracing" hidden></div>
+              <div id="cu-walkthrough" class="cu-walkthrough" hidden></div>
+              <div id="cu-flow-viewport" class="cu-flow-viewport" hidden></div>
+              <div id="cu-canvas-toolbar" class="cu-canvas-toolbar" hidden>
+                <button type="button" id="cu-toggle-compact" class="cu-tb-btn" aria-pressed="false" title="Toggle pseudocode beneath boxes">Compact</button>
+                <span class="cu-tb-sep"></span>
+                <button type="button" id="cu-zoom-out" class="cu-tb-btn" title="Zoom out" aria-label="Zoom out">−</button>
+                <button type="button" id="cu-zoom-fit" class="cu-tb-btn" title="Fit flow to view">Fit</button>
+                <button type="button" id="cu-zoom-in" class="cu-tb-btn" title="Zoom in" aria-label="Zoom in">+</button>
+              </div>
             </div>
+            <aside id="cu-peek" class="cu-peek" hidden>
+              <header class="cu-peek-head">
+                <div class="cu-peek-title-wrap">
+                  <span id="cu-peek-badge" class="cu-peek-badge" hidden></span>
+                  <span id="cu-peek-file" class="cu-peek-file"></span>
+                  <span id="cu-peek-verify" class="cu-peek-verify" hidden></span>
+                </div>
+                <div class="cu-peek-actions">
+                  <div id="cu-peek-mode" class="cu-peek-mode" role="group" aria-label="Peek mode" hidden>
+                    <button type="button" data-peek-mode="diff" class="active">Diff</button>
+                    <button type="button" data-peek-mode="source">Source</button>
+                  </div>
+                  <button type="button" id="cu-peek-open" class="cu-peek-open-btn" title="Open full file in Read mode">Open in Read ↗</button>
+                  <button type="button" id="cu-peek-close" class="mini" title="Close Code Peek ({Esc})" aria-label="Close Code Peek">×</button>
+                </div>
+              </header>
+              <div id="cu-peek-delta" class="cu-peek-delta" hidden></div>
+              <div id="cu-peek-body" class="cu-peek-body"></div>
+            </aside>
           </div>
 
           <!-- Optional prose follow-up note (when a follow-up answers without redrawing the graph) -->
@@ -414,8 +492,30 @@
       <button id="btn-dismiss-cu-return" class="cu-return-close" title="Dismiss">&times;</button>
     </div>
 
-    <!-- PR review bar: shown only when this session is `px0 pr ...` (web/src/pr.js) -->
-    <div id="pr-bar" class="pr-bar" hidden>
+    <!-- PR CI Checks Popover (anchored under #pr-ci-pill) -->
+    <div id="pr-ci-popover" class="pr-popover pr-ci-popover" hidden>
+      <div class="pr-popover-head">
+        <span class="pr-popover-title">CI Checks</span>
+        <span id="pr-ci-pop-summary" class="pr-ci-pop-summary"></span>
+        <button id="pr-ci-refresh" class="mini" type="button" title="Refresh CI checks">↻</button>
+        <button id="pr-ci-close" class="mini" type="button" title="Close">&times;</button>
+      </div>
+      <div id="pr-ci-list" class="pr-ci-list"></div>
+    </div>
+
+    <!-- PR Description Popover (anchored under #pr-top-title-btn) -->
+    <div id="pr-desc-popover" class="pr-popover pr-desc-popover" hidden>
+      <div class="pr-popover-head">
+        <span id="pr-desc-heading" class="pr-popover-title">Pull Request</span>
+        <a id="pr-desc-ext" class="pr-desc-ext" target="_blank" rel="noopener noreferrer">Open on Forge ↗</a>
+        <button id="pr-desc-close" class="mini" type="button" title="Close">&times;</button>
+      </div>
+      <div id="pr-desc-meta" class="pr-desc-meta"></div>
+      <article id="pr-desc-body" class="pr-desc-body md"></article>
+    </div>
+
+    <!-- PR review popover: opened via the top Review button (web/src/pr.js) -->
+    <div id="pr-bar" class="pr-bar pr-popover-panel" hidden>
       <div class="pr-bar-row">
         <a id="pr-link" class="pr-link" target="_blank" rel="noopener noreferrer" >
           <span id="pr-badge" class="pr-badge"></span>

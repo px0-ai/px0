@@ -14,6 +14,101 @@ const MAX_ZOOM = 2.0;
 
 const VALID_NODE_KINDS = new Set(['entry', 'process', 'decision', 'io', 'state', 'exit']);
 const VALID_EDGE_KINDS = new Set(['normal', 'branch', 'error', 'async']);
+const VALID_CHANGE_KINDS = new Set(['added', 'modified', 'removed', 'unchanged']);
+
+// Extracts a structured Change Walkthrough JSON object from an AI reply.
+export function extractWalkthrough(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+
+  const candidates = [];
+  const fenceRe = /```(?:json)?\s*\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = fenceRe.exec(raw)) !== null) {
+    candidates.push(m[1].trim());
+  }
+  const firstBrace = raw.indexOf('{');
+  const lastBrace = raw.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(raw.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const parsed = tryParseWalkthroughJson(candidates[i]);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function tryParseWalkthroughJson(text) {
+  if (!text) return null;
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    try {
+      obj = JSON.parse(text.replace(/,\s*([}\]])/g, '$1'));
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.themes) || obj.themes.length === 0) {
+    return null;
+  }
+  const themes = [];
+  for (let i = 0; i < obj.themes.length; i++) {
+    const t = obj.themes[i];
+    if (!t || typeof t !== 'object') continue;
+    const hunks = Array.isArray(t.hunks) ? t.hunks.filter(h => h && typeof h === 'object' && h.file).map(h => {
+      const startLine = Math.max(0, parseInt(h.startLine, 10) || 0);
+      const endLine = Math.max(startLine, parseInt(h.endLine, 10) || startLine);
+      const ch = VALID_CHANGE_KINDS.has(String(h.change || '').toLowerCase()) ? String(h.change).toLowerCase() : 'modified';
+      return {
+        file: String(h.file).trim().replace(/^\/+/, ''),
+        symbol: String(h.symbol || '').trim(),
+        startLine,
+        endLine,
+        change: ch,
+        note: String(h.note || '').trim(),
+      };
+    }) : [];
+    const files = Array.isArray(t.files)
+      ? t.files.map(f => String(f || '').trim().replace(/^\/+/, '')).filter(Boolean)
+      : [...new Set(hunks.map(h => h.file))];
+    themes.push({
+      id: String(t.id || `theme_${i + 1}`).trim(),
+      title: String(t.title || `Theme ${i + 1}`).trim(),
+      summary: String(t.summary || '').trim(),
+      before: String(t.before || '').trim(),
+      after: String(t.after || '').trim(),
+      files,
+      hunks,
+    });
+  }
+  if (!themes.length) return null;
+
+  const watchouts = Array.isArray(obj.watchouts)
+    ? obj.watchouts.filter(w => w && typeof w === 'object' && (w.title || w.detail)).map(w => {
+        const sev = ['high', 'medium', 'info'].includes(String(w.severity || '').toLowerCase())
+          ? String(w.severity).toLowerCase()
+          : 'medium';
+        return {
+          severity: sev,
+          title: String(w.title || '').trim(),
+          detail: String(w.detail || '').trim(),
+          file: String(w.file || '').trim().replace(/^\/+/, ''),
+          line: Math.max(0, parseInt(w.line, 10) || 0),
+        };
+      })
+    : [];
+
+  return {
+    kind: 'walkthrough',
+    title: String(obj.title || 'Change Walkthrough').trim(),
+    summary: String(obj.summary || '').trim(),
+    watchouts,
+    themes,
+  };
+}
 
 // Extracts a structured flow graph JSON object from an AI reply (fenced ```json or raw JSON).
 export function extractFlowGraph(raw) {
@@ -67,6 +162,8 @@ function tryParseFlowJson(text) {
     const kind = VALID_NODE_KINDS.has(String(n.kind || '').toLowerCase())
       ? String(n.kind).toLowerCase()
       : (i === 0 ? 'entry' : 'process');
+    const rawChange = String(n.change || '').toLowerCase().trim();
+    const change = VALID_CHANGE_KINDS.has(rawChange) ? rawChange : '';
     const startLine = Math.max(0, parseInt(n.startLine, 10) || 0);
     const endLine = Math.max(startLine, parseInt(n.endLine, 10) || startLine);
     nodes.push({
@@ -77,6 +174,9 @@ function tryParseFlowJson(text) {
       input: String(n.input || '').trim(),
       output: String(n.output || '').trim(),
       kind,
+      change,
+      before: String(n.before || '').trim(),
+      after: String(n.after || '').trim(),
       file: String(n.file || '').trim().replace(/^\/+/, ''),
       startLine,
       endLine,
@@ -708,6 +808,25 @@ export class FlowGraphView {
     this.stage.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
   }
 
+  setVerification(results) {
+    if (!results || typeof results !== 'object') return;
+    for (const [id, card] of this.cardEls.entries()) {
+      const r = results[id];
+      const pill = card.querySelector('.fg-file-pill');
+      if (!pill || !r) continue;
+      let dot = pill.querySelector('.fg-verify-dot');
+      if (!dot) {
+        dot = document.createElement('span');
+        dot.className = 'fg-verify-dot';
+        pill.appendChild(dot);
+      }
+      dot.classList.toggle('is-ok', !!r.verified);
+      dot.classList.toggle('is-warn', !r.verified);
+      dot.textContent = r.verified ? '✓' : '!';
+      dot.title = r.verified ? 'Line anchor verified on disk' : (r.reason || 'Anchor could not be verified');
+    }
+  }
+
   _renderCards() {
     this.cardsLayer.innerHTML = '';
     this.cardEls.clear();
@@ -721,7 +840,8 @@ export class FlowGraphView {
 
     orderedNodes.forEach((node, idx) => {
       const card = document.createElement('article');
-      card.className = `fg-card fg-kind-${node.kind}${this.compact ? ' is-compact' : ''}`;
+      const changeCls = node.change && node.change !== 'unchanged' ? ` fg-change-${node.change}` : '';
+      card.className = `fg-card fg-kind-${node.kind}${changeCls}${this.compact ? ' is-compact' : ''}`;
       card.dataset.nodeId = node.id;
       card.style.width = `${CARD_WIDTH}px`;
       card.style.setProperty('--fg-delay', `${Math.min(idx * 45, 420)}ms`);
@@ -730,6 +850,12 @@ export class FlowGraphView {
       const layerBadge = node.layer
         ? `<span class="fg-layer-pill">${esc(stepNum)} · ${esc(node.layer)}</span>`
         : `<span class="fg-layer-pill">${esc(stepNum)} · ${esc(node.kind)}</span>`;
+      const changeBadge = node.change && node.change !== 'unchanged'
+        ? `<span class="fg-change-pill fg-change-pill-${esc(node.change)}">${esc(node.change)}</span>`
+        : '';
+      const deltaHtml = (node.before || node.after)
+        ? `<div class="fg-delta-strip">${node.before ? `<div class="fg-delta-row fg-delta-before"><span class="fg-delta-tag">Before</span><span>${esc(node.before)}</span></div>` : ''}${node.after ? `<div class="fg-delta-row fg-delta-after"><span class="fg-delta-tag">After</span><span>${esc(node.after)}</span></div>` : ''}</div>`
+        : '';
 
       const lineSuffix = node.startLine > 0
         ? (node.endLine > node.startLine ? `:${node.startLine}-${node.endLine}` : `:${node.startLine}`)
@@ -760,6 +886,7 @@ export class FlowGraphView {
           <div class="fg-card-meta">
             <span class="fg-kind-dot" title="${esc(node.kind)}"></span>
             ${layerBadge}
+            ${changeBadge}
             <div class="fg-card-actions">
               ${hasPseudo ? `<button type="button" class="fg-card-btn" data-act="collapse" title="Toggle pseudocode" aria-label="Toggle pseudocode">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -768,8 +895,9 @@ export class FlowGraphView {
           </div>
           <h3 class="fg-card-title">${esc(node.title)}</h3>
           ${node.summary ? `<p class="fg-card-summary">${esc(node.summary)}</p>` : ''}
+          ${deltaHtml}
           ${ioHtml}
-          ${fileLabel ? `<button type="button" class="fg-file-pill" data-act="jump" title="Open ${esc(node.file)}${lineSuffix} in Code mode">${esc(fileLabel)}</button>` : ''}
+          ${fileLabel ? `<button type="button" class="fg-file-pill" data-act="jump" title="Open ${esc(node.file)}${lineSuffix} in Read mode">${esc(fileLabel)}</button>` : ''}
         </div>
         <div class="fg-card-pseudo">
           <div class="fg-pseudo-banner">

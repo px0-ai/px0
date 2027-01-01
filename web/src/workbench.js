@@ -219,14 +219,19 @@ function rowHtml(it) {
   const pr = it.kind === 'pr';
   const title = pr ? (it.title || `#${it.number}`) : it.title || it.path;
   const sub = it.state === 'starting' && it.progress ? it.progress : pr ? `${it.repo}#${it.number}` : tildify(it.path);
+  const gitBadge = !pr && it.branch
+    ? `<span class="wb-git-pill${it.changed > 0 ? ' is-dirty' : ''}">${esc(it.branch)}${it.changed > 0 ? ` · ${it.changed} changed` : ' · clean'}</span>`
+    : '';
   const st = it.state === 'stopped' && !it.error ? '' :
     `<span class="wb-state ${esc(it.state)}" title="${esc(it.error || it.state)}">${esc(it.state === 'stopped' ? 'exited' : it.state)}</span>`;
   return `<li><a class="wb-row" href="${esc(it.href)}" data-id="${esc(it.id)}">
     <span class="wb-ico${pr ? ' pr' : ''}">${pr ? ICON_PR : ICON_DIR}</span>
     <span class="wb-text"><span class="wb-title">${esc(title)}</span><span class="wb-sub">${esc(sub)}</span></span>
+    ${gitBadge}
     ${st}
     <span class="wb-when">${esc(ago(it.lastOpened))}</span>
     <span class="wb-acts">
+      <button type="button" data-act="newtab" title="Open in new tab" aria-label="Open in new tab">↗</button>
       <button type="button" data-act="pin" class="${it.pinned ? 'on' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin'}">${it.pinned ? '★' : '☆'}</button>
       ${it.state === 'running' ? '<button type="button" data-act="stop" title="Stop this workspace" aria-label="Stop">■</button>' : ''}
       <button type="button" data-act="remove" title="Remove from the list" aria-label="Remove">✕</button>
@@ -264,12 +269,28 @@ async function refresh() {
   cwd.hidden = !state.cwd;
   cwd.textContent = 'Open ' + tildify(state.cwd);
   cwd.title = 'Open the folder px0 was started in: ' + state.cwd;
+
+  // Update Current Directory awareness card (reflects local git changes vs clean)
+  const cwdCard = $('#wb-cwd-card');
+  if (cwdCard && state.cwd) {
+    cwdCard.hidden = false;
+    $('#wb-cwd-path').textContent = tildify(state.cwd);
+    const pill = $('#wb-cwd-git');
+    const cg = state.cwdGit;
+    if (pill && cg?.git) {
+      pill.hidden = false;
+      pill.classList.toggle('is-dirty', (cg.changed || 0) > 0);
+      pill.textContent = `${cg.branch || 'git'}${cg.changed > 0 ? ` · ${cg.changed} local ${cg.changed === 1 ? 'change' : 'changes'}` : ' · clean'}`;
+    } else if (pill) {
+      pill.hidden = true;
+    }
+  }
   if (!browsePath) browse(state.cwd);
 }
 
 /* ---------- opening ---------- */
 
-async function open(target, clone) {
+async function open(target, clone, { newTab = false } = {}) {
   msg('');
   try {
     const r = await req('api/wb/open', clone ? { target, clone } : { target });
@@ -277,7 +298,13 @@ async function open(target, clone) {
       askForClone(target, r.repo, r.managed);
       return;
     }
-    location.href = new URL(r.href, document.baseURI).href;
+    const dest = new URL(r.href, document.baseURI).href;
+    if (newTab || $('#wb-newtab')?.checked) {
+      window.open(dest, '_blank', 'noopener');
+      refresh();
+    } else {
+      location.href = dest;
+    }
   } catch (e) {
     msg(e.message);
   }
@@ -336,6 +363,19 @@ const useFolder = path => (pendingPR ? open(pendingPR, path) : open(path));
 attachComplete($('#wb-target'), $('#wb-suggest'), path => browse(path));
 attachComplete($('#wb-clone-path'), $('#wb-clone-suggest'), path => browse(path));
 
+$('#wb-target').addEventListener('input', () => {
+  const v = $('#wb-target').value.trim();
+  const btn = $('#wb-open-btn');
+  if (btn) btn.textContent = looksLikeURL(v) ? 'Launch PR →' : 'Open';
+});
+$('#wb-pr-quick')?.addEventListener('click', () => {
+  const inp = $('#wb-target');
+  inp.placeholder = 'Paste GitHub / GitLab / Gitea / Bitbucket PR URL and press Enter';
+  inp.focus();
+  inp.select();
+});
+$('#wb-cwd-open')?.addEventListener('click', () => state.cwd && open(state.cwd));
+
 $('#wb-open').addEventListener('submit', e => {
   e.preventDefault();
   const t = $('#wb-target').value.trim();
@@ -362,6 +402,10 @@ $('#wb-recent').addEventListener('click', async e => {
   const id = btn.closest('.wb-row').dataset.id;
   const it = state.items.find(i => i.id === id);
   try {
+    if (btn.dataset.act === 'newtab') {
+      window.open(new URL(it.href, document.baseURI).href, '_blank', 'noopener');
+      return;
+    }
     if (btn.dataset.act === 'pin') await req('api/wb/pin', { id, pinned: !it?.pinned });
     else if (btn.dataset.act === 'stop') await req('api/wb/stop', { id });
     else if (btn.dataset.act === 'remove') await req('api/wb/remove', { id });

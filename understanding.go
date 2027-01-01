@@ -222,6 +222,15 @@ type UnderstandingChange struct {
 	Symbols   []ChangedSymbol `json:"symbols,omitempty"`
 }
 
+// UnderstandingSuggestion is a ready-to-click starter question derived statically from the repo or PR.
+type UnderstandingSuggestion struct {
+	Label    string `json:"label"`
+	Question string `json:"question"`
+	Scope    string `json:"scope,omitempty"` // "changes" | "codebase"
+	Path     string `json:"path,omitempty"`
+	Primary  bool   `json:"primary,omitempty"`
+}
+
 // CodeUnderstandingResponse is returned by GET /api/understanding.
 type CodeUnderstandingResponse struct {
 	Scope       string                    `json:"scope"` // "codebase" | "changes"
@@ -236,6 +245,7 @@ type CodeUnderstandingResponse struct {
 	Modules     []UnderstandingModule     `json:"modules"`
 	ReadingPath []UnderstandingStep       `json:"readingPath"`
 	Changed     []UnderstandingChange     `json:"changed,omitempty"`
+	Suggestions []UnderstandingSuggestion `json:"suggestions,omitempty"`
 }
 
 func langFromPath(rel string) string {
@@ -802,6 +812,65 @@ func (s *Server) handleCodeUnderstanding(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Build 3-5 clickable starter suggestions so the Understand view never starts cold.
+	var suggestions []UnderstandingSuggestion
+	if hasChanges {
+		label := "Understand local changes"
+		q := "Trace what changed in the current local changes end-to-end, highlighting added, modified, and removed behavior."
+		if isPR && s.pr != nil {
+			s.pr.mu.Lock()
+			prNum, prTitle := s.pr.meta.Number, s.pr.meta.Title
+			s.pr.mu.Unlock()
+			label = fmt.Sprintf("Understand PR #%d changes", prNum)
+			q = fmt.Sprintf("Trace what PR #%d (%s) changes end-to-end, highlighting added, modified, and removed behavior.", prNum, prTitle)
+		} else if isUnpushed {
+			label = "Understand unpushed commits"
+			q = "Trace what the unpushed commits change end-to-end, highlighting added, modified, and removed behavior."
+		}
+		suggestions = append(suggestions, UnderstandingSuggestion{
+			Label:    label,
+			Question: q,
+			Scope:    "changes",
+			Primary:  true,
+		})
+	}
+	seenSug := make(map[string]bool)
+	for _, ep := range entrypoints {
+		if len(suggestions) >= 4 {
+			break
+		}
+		base := filepath.Base(ep.Path)
+		low := strings.ToLower(base)
+		if low == "readme.md" || low == "package.json" || low == "go.mod" || low == "cargo.toml" || low == "pyproject.toml" {
+			continue
+		}
+		if seenSug[ep.Path] {
+			continue
+		}
+		seenSug[ep.Path] = true
+		suggestions = append(suggestions, UnderstandingSuggestion{
+			Label:    fmt.Sprintf("How %s works", base),
+			Question: fmt.Sprintf("Trace how %s (%s) works end-to-end from entry to exit.", ep.Path, ep.Role),
+			Scope:    "codebase",
+			Path:     ep.Path,
+		})
+	}
+	if len(suggestions) < 4 {
+		for _, m := range modules {
+			if len(suggestions) >= 4 {
+				break
+			}
+			if m.Name == "(root)" || len(m.Files) == 0 {
+				continue
+			}
+			suggestions = append(suggestions, UnderstandingSuggestion{
+				Label:    fmt.Sprintf("Trace %s flow", m.Name),
+				Question: fmt.Sprintf("Explain how the %s subsystem works end-to-end and how requests or data move through it.", m.Name),
+				Scope:    "codebase",
+			})
+		}
+	}
+
 	writeJSON(w, CodeUnderstandingResponse{
 		Scope:       scope,
 		RepoName:    repoName,
@@ -815,6 +884,7 @@ func (s *Server) handleCodeUnderstanding(w http.ResponseWriter, r *http.Request)
 		Modules:     modules,
 		ReadingPath: readingPath,
 		Changed:     changedDetails,
+		Suggestions: suggestions,
 	})
 }
 
@@ -1109,6 +1179,9 @@ const understandingFlowSchemaInstructions = `Respond with ONLY a single fenced `
       "input": "Short input data shape (e.g. Raw TCP bytes)",
       "output": "Short output data shape (e.g. Framed wire Message)",
       "kind": "entry | process | decision | io | state | exit",
+      "change": "unchanged | added | modified | removed",
+      "before": "Optional 1-line summary of previous behavior (only when change is modified or removed)",
+      "after": "Optional 1-line summary of new behavior (only when change is added or modified)",
       "file": "relative/path/from/repo/root.ext",
       "startLine": 10,
       "endLine": 42,
@@ -1170,6 +1243,139 @@ func buildUnderstandingFollowupPrompt(message, nodeID, nodeTitle string) string 
 	return b.String()
 }
 
+func buildUnderstandingChangesPrompt(question string, targets []struct{ path, status string }, isPR bool, prTitle string) string {
+	var b strings.Builder
+	b.WriteString("You are producing an interactive Behavioral Change Flow for an engineer who wants to understand WHAT CHANGED in system behavior without reading every line of diff first.\n\n")
+	fmt.Fprintf(&b, "QUESTION: %s\n", question)
+	if isPR && prTitle != "" {
+		fmt.Fprintf(&b, "PULL REQUEST: %s\n", prTitle)
+	}
+	if len(targets) > 0 {
+		b.WriteString("\nCHANGED FILES:\n")
+		for i, t := range targets {
+			if i >= 30 {
+				fmt.Fprintf(&b, "... and %d more files\n", len(targets)-i)
+				break
+			}
+			fmt.Fprintf(&b, "- [%s] `%s`\n", t.status, t.path)
+		}
+	}
+	b.WriteString("\nCHANGE FLOW RULES:\n")
+	b.WriteString("- Set `change` on EVERY node to `added`, `modified`, `removed`, or `unchanged` (for surrounding entry/exit context nodes).\n")
+	b.WriteString("- For `modified` nodes, fill both `before` and `after` with crisp 1-line behavioral deltas.\n")
+	b.WriteString("- Inspect the real git diff and surrounding code so every file path and line range is verified.\n\n")
+	b.WriteString(understandingFlowSchemaInstructions)
+	return b.String()
+}
+
+const changeWalkthroughSchemaInstructions = `Respond with ONLY a single fenced ` + "```json" + ` block matching this exact schema (no prose outside the fence):
+
+` + "```json" + `
+{
+  "kind": "walkthrough",
+  "title": "Short 4-8 word summary of what this change accomplishes",
+  "summary": "2-3 crisp plain-English sentences explaining what problem this solves and what changes for users or callers.",
+  "watchouts": [
+    {
+      "severity": "high | medium | info",
+      "title": "Short watch-out title (3-6 words)",
+      "detail": "One crisp sentence explaining a real risk, edge case, concurrency/API impact, or test gap.",
+      "file": "optional/relative/path.ext",
+      "line": 42
+    }
+  ],
+  "themes": [
+    {
+      "id": "theme_1",
+      "title": "Cohesive logical chapter title (3-6 words)",
+      "summary": "1-2 plain-English sentences explaining what this logical group of changes does and why.",
+      "before": "Concise 1-line summary of previous behavior (or 'Did not exist')",
+      "after": "Concise 1-line summary of new behavior",
+      "files": ["relative/path1.go", "relative/path2.go"],
+      "hunks": [
+        {
+          "file": "relative/path1.go",
+          "symbol": "FunctionOrTypeName()",
+          "startLine": 10,
+          "endLine": 48,
+          "change": "added | modified | removed",
+          "note": "One crisp sentence explaining what this specific hunk does."
+        }
+      ]
+    }
+  ]
+}
+` + "```" + `
+
+CRITICAL QUALITY RULES:
+1. GROUP BY LOGICAL THEME, NOT ALPHABETICAL FILES: Organize the entire diff into 2 to 6 cohesive chapters ordered by how an engineer should understand them (e.g., data model/API -> core logic -> UI/wiring -> tests).
+2. COMPLETE COVERAGE: Every non-generated changed file should appear in at least one theme's ` + "`files`" + ` list so nothing is hidden.
+3. REAL WATCH-OUTS ONLY: Only include genuine risks (breaking API/schema, auth/security, race conditions, new network/polling calls, error handling gaps, weakened/deleted tests). If there are no real risks, return an empty ` + "`watchouts`" + ` array.
+4. VERIFIED HUNKS: Inspect the real git diff and files in the repo before answering. Every ` + "`file`" + `, ` + "`startLine`" + `, and ` + "`endLine`" + ` MUST exist in the repo.
+5. Do NOT modify any files in the repository.`
+
+func buildChangeWalkthroughPrompt(targets []struct{ path, status string }, isPR bool, prNum int, prTitle, prBody string) string {
+	var b strings.Builder
+	b.WriteString("Build a structured, easy-to-scan Change Walkthrough for an engineer reviewing these changes so they immediately understand what changed, why, and which exact hunks matter.\n\n")
+	if isPR {
+		fmt.Fprintf(&b, "PULL REQUEST: #%d %s\n", prNum, prTitle)
+		if body := strings.TrimSpace(prBody); body != "" {
+			if len(body) > 1200 {
+				body = body[:1200] + "…"
+			}
+			fmt.Fprintf(&b, "PR DESCRIPTION:\n%s\n", body)
+		}
+	} else {
+		b.WriteString("SCOPE: Current local working-tree / unpushed changes\n")
+	}
+	if len(targets) > 0 {
+		b.WriteString("\nCHANGED FILES:\n")
+		for i, t := range targets {
+			if i >= 45 {
+				fmt.Fprintf(&b, "... and %d more files\n", len(targets)-i)
+				break
+			}
+			fmt.Fprintf(&b, "- [%s] `%s`\n", t.status, t.path)
+		}
+	}
+	b.WriteString("\n")
+	b.WriteString(changeWalkthroughSchemaInstructions)
+	return b.String()
+}
+
+// handleUnderstandingWalkthrough starts an explicit, natural Change Walkthrough
+// for the current PR or local/unpushed changes. Never auto-triggered on startup.
+func (s *Server) handleUnderstandingWalkthrough(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) || !s.threadsOrFail(w) {
+		return
+	}
+	targets, _, _, isPR, isUnpushed := s.collectReviewTargets()
+	if len(targets) == 0 {
+		fail(w, http.StatusBadRequest, "no local changes or active PR to walk through")
+		return
+	}
+	var prNum int
+	var prTitle, prBody string
+	title := fmt.Sprintf("Local Changes (%d files)", len(targets))
+	if isPR && s.pr != nil {
+		s.pr.mu.Lock()
+		prNum = s.pr.meta.Number
+		prTitle = s.pr.meta.Title
+		prBody = s.pr.meta.Body
+		s.pr.mu.Unlock()
+		title = fmt.Sprintf("PR #%d: %s", prNum, prTitle)
+	} else if isUnpushed {
+		title = fmt.Sprintf("Unpushed Changes (%d files)", len(targets))
+	}
+	prompt := buildChangeWalkthroughPrompt(targets, isPR, prNum, prTitle, prBody)
+	t, err := s.threads.CreateUnderstanding(title, prompt, "", "", 0, 0)
+	if err != nil {
+		fail(w, threadStatus(err), err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"thread": t})
+}
+
 // handleUnderstandingAsk starts a new Code Understanding flow thread from a user question.
 func (s *Server) handleUnderstandingAsk(w http.ResponseWriter, r *http.Request) {
 	if !localPost(w, r) || !s.threadsOrFail(w) {
@@ -1177,6 +1383,7 @@ func (s *Server) handleUnderstandingAsk(w http.ResponseWriter, r *http.Request) 
 	}
 	var body struct {
 		Question  string `json:"question"`
+		Scope     string `json:"scope"` // "" | "codebase" | "changes"
 		Path      string `json:"path"`
 		StartLine int    `json:"startLine"`
 		EndLine   int    `json:"endLine"`
@@ -1199,13 +1406,102 @@ func (s *Server) handleUnderstandingAsk(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	prompt := buildUnderstandingFlowPrompt(question, rel, body.StartLine, body.EndLine)
+	var prompt string
+	if strings.EqualFold(strings.TrimSpace(body.Scope), "changes") {
+		targets, _, _, isPR, _ := s.collectReviewTargets()
+		prTitle := ""
+		if isPR && s.pr != nil {
+			s.pr.mu.Lock()
+			prTitle = s.pr.meta.Title
+			s.pr.mu.Unlock()
+		}
+		prompt = buildUnderstandingChangesPrompt(question, targets, isPR, prTitle)
+	} else {
+		prompt = buildUnderstandingFlowPrompt(question, rel, body.StartLine, body.EndLine)
+	}
 	t, err := s.threads.CreateUnderstanding(question, prompt, abs, rel, body.StartLine, body.EndLine)
 	if err != nil {
 		fail(w, threadStatus(err), err.Error())
 		return
 	}
 	writeJSON(w, map[string]any{"thread": t})
+}
+
+// handleUnderstandingVerify deterministically verifies every flow node's file path
+// and line range against actual files on disk, returning verified status and file
+// hashes so the UI can show grounded trust badges and detect stale flows.
+func (s *Server) handleUnderstandingVerify(w http.ResponseWriter, r *http.Request) {
+	if !localPost(w, r) {
+		return
+	}
+	var body struct {
+		Nodes []struct {
+			ID        string `json:"id"`
+			File      string `json:"file"`
+			StartLine int    `json:"startLine"`
+			EndLine   int    `json:"endLine"`
+		} `json:"nodes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	type verifyResult struct {
+		Verified   bool   `json:"verified"`
+		TotalLines int    `json:"totalLines,omitempty"`
+		Hash       string `json:"hash,omitempty"`
+		Reason     string `json:"reason,omitempty"`
+	}
+	type fileInfo struct {
+		exists bool
+		lines  int
+		hash   string
+	}
+	fileCache := make(map[string]fileInfo)
+	results := make(map[string]verifyResult, len(body.Nodes))
+
+	for _, n := range body.Nodes {
+		if n.ID == "" {
+			continue
+		}
+		if strings.TrimSpace(n.File) == "" {
+			results[n.ID] = verifyResult{Verified: false, Reason: "no file anchor"}
+			continue
+		}
+		abs, rel, ok := s.resolvePath(n.File)
+		if !ok {
+			results[n.ID] = verifyResult{Verified: false, Reason: "invalid path"}
+			continue
+		}
+		fi, cached := fileCache[rel]
+		if !cached {
+			data, err := os.ReadFile(abs)
+			if err == nil {
+				lineCnt := 1
+				for _, b := range data {
+					if b == '\n' {
+						lineCnt++
+					}
+				}
+				h := sha256.Sum256(data)
+				fi = fileInfo{exists: true, lines: lineCnt, hash: hex.EncodeToString(h[:6])}
+			}
+			fileCache[rel] = fi
+		}
+		if !fi.exists {
+			results[n.ID] = verifyResult{Verified: false, Reason: "file not found"}
+			continue
+		}
+		if n.StartLine > 0 && n.StartLine > fi.lines {
+			results[n.ID] = verifyResult{Verified: false, TotalLines: fi.lines, Hash: fi.hash, Reason: fmt.Sprintf("line %d exceeds file length (%d)", n.StartLine, fi.lines)}
+			continue
+		}
+		results[n.ID] = verifyResult{Verified: true, TotalLines: fi.lines, Hash: fi.hash}
+	}
+	writeJSON(w, map[string]any{
+		"headSha": gitHeadSHA(s.ix.Root()),
+		"results": results,
+	})
 }
 
 // handleUnderstandingFollowup sends a follow-up question or node drill-down on an understanding thread.

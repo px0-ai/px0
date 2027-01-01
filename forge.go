@@ -36,6 +36,7 @@ type PRTarget struct {
 type PRMeta struct {
 	Number           int
 	Title            string
+	Body             string
 	Author           string
 	State            string
 	Merged           bool
@@ -46,6 +47,93 @@ type PRMeta struct {
 	HeadSHA          string
 	HeadRepoCloneURL string
 	HeadIsFork       bool
+}
+
+// PRCheck is one normalized CI check run or commit status on a PR head commit.
+type PRCheck struct {
+	ID          string `json:"id,omitempty"`
+	Name        string `json:"name"`
+	App         string `json:"app,omitempty"`
+	Status      string `json:"status"`     // "queued" | "in_progress" | "completed"
+	Conclusion  string `json:"conclusion"` // "success" | "failure" | "pending" | "neutral" | "skipped" | "cancelled" | "timed_out"
+	Summary     string `json:"summary,omitempty"`
+	Details     string `json:"details,omitempty"`
+	URL         string `json:"url,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	CompletedAt string `json:"completedAt,omitempty"`
+}
+
+// PRChecksSummary aggregates all CI checks for a PR's head commit.
+type PRChecksSummary struct {
+	HeadSHA string    `json:"headSha"`
+	State   string    `json:"state"` // "success" | "failure" | "pending" | "neutral"
+	Total   int       `json:"total"`
+	Passed  int       `json:"passed"`
+	Failed  int       `json:"failed"`
+	Pending int       `json:"pending"`
+	Skipped int       `json:"skipped"`
+	Checks  []PRCheck `json:"checks"`
+}
+
+func checkSortRank(c PRCheck) int {
+	switch c.Conclusion {
+	case "failure", "timed_out", "action_required":
+		return 0
+	case "pending", "":
+		if c.Status != "completed" {
+			return 1
+		}
+		return 3
+	case "cancelled":
+		return 2
+	case "success":
+		return 3
+	default:
+		return 4
+	}
+}
+
+func summarizePRChecks(headSHA string, checks []PRCheck) PRChecksSummary {
+	if checks == nil {
+		checks = []PRCheck{}
+	}
+	sort.SliceStable(checks, func(i, j int) bool {
+		ri, rj := checkSortRank(checks[i]), checkSortRank(checks[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return strings.ToLower(checks[i].Name) < strings.ToLower(checks[j].Name)
+	})
+	sum := PRChecksSummary{
+		HeadSHA: headSHA,
+		Total:   len(checks),
+		Checks:  checks,
+	}
+	for _, c := range checks {
+		switch {
+		case c.Conclusion == "failure" || c.Conclusion == "timed_out" || c.Conclusion == "cancelled" || c.Conclusion == "action_required":
+			sum.Failed++
+		case c.Status != "completed" || c.Conclusion == "pending" || c.Conclusion == "":
+			sum.Pending++
+		case c.Conclusion == "success":
+			sum.Passed++
+		default:
+			sum.Skipped++
+		}
+	}
+	switch {
+	case sum.Total == 0:
+		sum.State = "neutral"
+	case sum.Failed > 0:
+		sum.State = "failure"
+	case sum.Pending > 0:
+		sum.State = "pending"
+	case sum.Passed > 0:
+		sum.State = "success"
+	default:
+		sum.State = "neutral"
+	}
+	return sum
 }
 
 // PRComment is a comment already posted on the pull request, fetched
@@ -258,6 +346,9 @@ type GitProvider interface {
 	// ErrPRHeadMoved, when the PR head is no longer req.HeadSHA, and wrap
 	// ErrPRNotMergeable when the forge refuses the merge itself.
 	Merge(ctx context.Context, target PRTarget, token string, req PRMergeRequest) (PRMergeResult, error)
+
+	// FetchChecks returns CI check runs and commit statuses for headSHA.
+	FetchChecks(ctx context.Context, target PRTarget, token, headSHA string) (PRChecksSummary, error)
 }
 
 var defaultProviders = []GitProvider{
@@ -546,6 +637,134 @@ func (g *GitHubProvider) Merge(ctx context.Context, target PRTarget, token strin
 	return mergePR(ctx, target.Owner, target.Repo, target.Number, token, req)
 }
 
+func (g *GitHubProvider) FetchChecks(ctx context.Context, target PRTarget, token, headSHA string) (PRChecksSummary, error) {
+	return fetchGitHubChecks(ctx, target.Owner, target.Repo, headSHA, token)
+}
+
+func fetchGitHubChecks(ctx context.Context, owner, repo, headSHA, token string) (PRChecksSummary, error) {
+	if strings.TrimSpace(headSHA) == "" {
+		return summarizePRChecks("", nil), nil
+	}
+	var checks []PRCheck
+	seen := make(map[string]bool)
+
+	// 1. GitHub Check Runs API (GitHub Actions, CodeQL, etc.)
+	crPath := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100", owner, repo, url.PathEscape(headSHA))
+	if resp, err := githubRequest(ctx, http.MethodGet, crPath, token, nil); err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			var out struct {
+				CheckRuns []struct {
+					ID          int64  `json:"id"`
+					Name        string `json:"name"`
+					Status      string `json:"status"`
+					Conclusion  string `json:"conclusion"`
+					HTMLURL     string `json:"html_url"`
+					DetailsURL  string `json:"details_url"`
+					StartedAt   string `json:"started_at"`
+					CompletedAt string `json:"completed_at"`
+					App         struct {
+						Name string `json:"name"`
+					} `json:"app"`
+					Output struct {
+						Title   string `json:"title"`
+						Summary string `json:"summary"`
+						Text    string `json:"text"`
+					} `json:"output"`
+				} `json:"check_runs"`
+			}
+			if json.NewDecoder(resp.Body).Decode(&out) == nil {
+				for _, cr := range out.CheckRuns {
+					concl := strings.ToLower(strings.TrimSpace(cr.Conclusion))
+					if concl == "" && cr.Status != "completed" {
+						concl = "pending"
+					}
+					u := cr.HTMLURL
+					if u == "" {
+						u = cr.DetailsURL
+					}
+					summary := strings.TrimSpace(cr.Output.Title)
+					if s := strings.TrimSpace(cr.Output.Summary); s != "" {
+						if summary != "" && !strings.Contains(s, summary) {
+							summary = summary + "\n" + s
+						} else {
+							summary = s
+						}
+					}
+					details := strings.TrimSpace(cr.Output.Text)
+					if len(summary) > 1200 {
+						summary = summary[:1200] + "…"
+					}
+					if len(details) > 2400 {
+						details = details[:2400] + "…"
+					}
+					checks = append(checks, PRCheck{
+						ID:          strconv.FormatInt(cr.ID, 10),
+						Name:        cr.Name,
+						App:         cr.App.Name,
+						Status:      cr.Status,
+						Conclusion:  concl,
+						Summary:     summary,
+						Details:     details,
+						URL:         u,
+						StartedAt:   cr.StartedAt,
+						CompletedAt: cr.CompletedAt,
+					})
+					seen[strings.ToLower(cr.Name)] = true
+				}
+			}
+		}
+	}
+
+	// 2. Classic Commit Statuses API (Vercel, CircleCI, Buildkite, etc.)
+	stPath := fmt.Sprintf("/repos/%s/%s/commits/%s/status", owner, repo, url.PathEscape(headSHA))
+	if resp, err := githubRequest(ctx, http.MethodGet, stPath, token, nil); err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			var out struct {
+				Statuses []struct {
+					ID          int64  `json:"id"`
+					Context     string `json:"context"`
+					State       string `json:"state"` // success, failure, error, pending
+					Description string `json:"description"`
+					TargetURL   string `json:"target_url"`
+					CreatedAt   string `json:"created_at"`
+					UpdatedAt   string `json:"updated_at"`
+				} `json:"statuses"`
+			}
+			if json.NewDecoder(resp.Body).Decode(&out) == nil {
+				for _, st := range out.Statuses {
+					if seen[strings.ToLower(st.Context)] {
+						continue
+					}
+					status := "completed"
+					concl := st.State
+					switch st.State {
+					case "pending":
+						status = "in_progress"
+						concl = "pending"
+					case "error":
+						concl = "failure"
+					}
+					checks = append(checks, PRCheck{
+						ID:          "st-" + strconv.FormatInt(st.ID, 10),
+						Name:        st.Context,
+						Status:      status,
+						Conclusion:  concl,
+						Summary:     st.Description,
+						URL:         st.TargetURL,
+						StartedAt:   st.CreatedAt,
+						CompletedAt: st.UpdatedAt,
+					})
+					seen[strings.ToLower(st.Context)] = true
+				}
+			}
+		}
+	}
+
+	return summarizePRChecks(headSHA, checks), nil
+}
+
 // resolveGitHubToken looks for a token in order: the explicit px0 setting
 // (github.token), the GITHUB_TOKEN environment variable, GH_TOKEN, then the gh CLI
 // if installed and logged in. An empty return means PR review stays read-only.
@@ -630,6 +849,7 @@ func fetchPRMeta(ctx context.Context, owner, repo string, num int, token string)
 	var out struct {
 		Number   int    `json:"number"`
 		Title    string `json:"title"`
+		Body     string `json:"body"`
 		State    string `json:"state"`
 		Merged   bool   `json:"merged"`
 		MergedAt string `json:"merged_at"`
@@ -655,6 +875,7 @@ func fetchPRMeta(ctx context.Context, owner, repo string, num int, token string)
 	m := PRMeta{
 		Number:           out.Number,
 		Title:            out.Title,
+		Body:             out.Body,
 		Author:           out.User.Login,
 		State:            out.State,
 		Merged:           out.Merged || out.MergedAt != "",
@@ -1136,6 +1357,7 @@ func gitlabMessage(b []byte) string {
 type glMR struct {
 	IID                 int    `json:"iid"`
 	Title               string `json:"title"`
+	Description         string `json:"description"`
 	State               string `json:"state"` // opened, closed, locked, merged
 	MergedAt            string `json:"merged_at"`
 	Draft               bool   `json:"draft"`
@@ -1179,6 +1401,7 @@ func (g *GitLabProvider) FetchPR(ctx context.Context, t PRTarget, token string) 
 	m := PRMeta{
 		Number:   mr.IID,
 		Title:    mr.Title,
+		Body:     mr.Description,
 		Author:   mr.Author.Username,
 		State:    "open",
 		Merged:   mr.State == "merged",
@@ -1534,6 +1757,62 @@ func (g *GitLabProvider) MergeStatus(ctx context.Context, t PRTarget, token stri
 // Merge accepts the merge request. GitLab takes one commit message, so the
 // title and body are joined; with squash, the merge commit (if the project
 // makes one) keeps GitLab's own default message.
+func (g *GitLabProvider) FetchChecks(ctx context.Context, t PRTarget, token, headSHA string) (PRChecksSummary, error) {
+	var pipes []struct {
+		ID     int64  `json:"id"`
+		SHA    string `json:"sha"`
+		Status string `json:"status"`
+		WebURL string `json:"web_url"`
+	}
+	path := fmt.Sprintf("/projects/%s/merge_requests/%d/pipelines?per_page=5", gitlabProject(t), t.Number)
+	if _, err := gitlabDo(ctx, http.MethodGet, t, path, token, nil, &pipes); err != nil || len(pipes) == 0 {
+		return summarizePRChecks(headSHA, nil), nil
+	}
+	pid := pipes[0].ID
+	var jobs []struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Stage      string `json:"stage"`
+		Status     string `json:"status"`
+		WebURL     string `json:"web_url"`
+		StartedAt  string `json:"started_at"`
+		FinishedAt string `json:"finished_at"`
+	}
+	jpath := fmt.Sprintf("/projects/%s/pipelines/%d/jobs?per_page=100", gitlabProject(t), pid)
+	if _, err := gitlabDo(ctx, http.MethodGet, t, jpath, token, nil, &jobs); err != nil {
+		return summarizePRChecks(headSHA, nil), nil
+	}
+	var checks []PRCheck
+	for _, j := range jobs {
+		status := "completed"
+		concl := "neutral"
+		switch j.Status {
+		case "success":
+			concl = "success"
+		case "failed":
+			concl = "failure"
+		case "canceled":
+			concl = "cancelled"
+		case "skipped", "manual":
+			concl = "skipped"
+		default:
+			status = "in_progress"
+			concl = "pending"
+		}
+		checks = append(checks, PRCheck{
+			ID:          strconv.FormatInt(j.ID, 10),
+			Name:        j.Name,
+			App:         j.Stage,
+			Status:      status,
+			Conclusion:  concl,
+			URL:         j.WebURL,
+			StartedAt:   j.StartedAt,
+			CompletedAt: j.FinishedAt,
+		})
+	}
+	return summarizePRChecks(headSHA, checks), nil
+}
+
 func (g *GitLabProvider) Merge(ctx context.Context, t PRTarget, token string, req PRMergeRequest) (PRMergeResult, error) {
 	payload := map[string]any{"squash": req.Method == MergeMethodSquash}
 	if req.HeadSHA != "" {
@@ -1719,6 +1998,7 @@ type giteaUser struct {
 type giteaPR struct {
 	Number    int       `json:"number"`
 	Title     string    `json:"title"`
+	Body      string    `json:"body"`
 	State     string    `json:"state"` // open, closed
 	Merged    bool      `json:"merged"`
 	MergedAt  string    `json:"merged_at"`
@@ -1766,7 +2046,7 @@ func (g *GiteaProvider) FetchPR(ctx context.Context, t PRTarget, token string) (
 		return PRMeta{}, err
 	}
 	m := PRMeta{
-		Number: pr.Number, Title: pr.Title, Author: pr.User.Login,
+		Number: pr.Number, Title: pr.Title, Body: pr.Body, Author: pr.User.Login,
 		State: pr.State, Merged: pr.Merged, MergedAt: pr.MergedAt, Draft: pr.draft(),
 		BaseRef: pr.Base.Ref, HeadRef: pr.Head.Ref, HeadSHA: pr.Head.SHA,
 	}
@@ -2004,6 +2284,55 @@ func (g *GiteaProvider) MergeStatus(ctx context.Context, t PRTarget, token strin
 	return st, nil
 }
 
+func (g *GiteaProvider) FetchChecks(ctx context.Context, t PRTarget, token, headSHA string) (PRChecksSummary, error) {
+	if strings.TrimSpace(headSHA) == "" {
+		return summarizePRChecks("", nil), nil
+	}
+	var statuses []struct {
+		ID          int64  `json:"id"`
+		Context     string `json:"context"`
+		Status      string `json:"status"` // pending, success, error, failure, warning
+		Description string `json:"description"`
+		TargetURL   string `json:"target_url"`
+		CreatedAt   string `json:"created_at"`
+		UpdatedAt   string `json:"updated_at"`
+	}
+	path := fmt.Sprintf("%s/commits/%s/statuses", giteaRepoPath(t), url.PathEscape(headSHA))
+	if _, err := giteaAPI(t, token).do(ctx, http.MethodGet, path, nil, &statuses); err != nil {
+		return summarizePRChecks(headSHA, nil), nil
+	}
+	seen := make(map[string]bool)
+	var checks []PRCheck
+	for _, st := range statuses {
+		key := strings.ToLower(st.Context)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		status := "completed"
+		concl := st.Status
+		switch st.Status {
+		case "pending":
+			status = "in_progress"
+		case "error":
+			concl = "failure"
+		case "warning":
+			concl = "neutral"
+		}
+		checks = append(checks, PRCheck{
+			ID:          strconv.FormatInt(st.ID, 10),
+			Name:        st.Context,
+			Status:      status,
+			Conclusion:  concl,
+			Summary:     st.Description,
+			URL:         st.TargetURL,
+			StartedAt:   st.CreatedAt,
+			CompletedAt: st.UpdatedAt,
+		})
+	}
+	return summarizePRChecks(headSHA, checks), nil
+}
+
 func (g *GiteaProvider) Merge(ctx context.Context, t PRTarget, token string, req PRMergeRequest) (PRMergeResult, error) {
 	do := req.Method
 	if req.Method == MergeMethodRebase {
@@ -2211,6 +2540,7 @@ type bbEndpoint struct {
 type bbPR struct {
 	ID          int        `json:"id"`
 	Title       string     `json:"title"`
+	Description string     `json:"description"`
 	State       string     `json:"state"` // OPEN, MERGED, DECLINED, SUPERSEDED
 	Draft       bool       `json:"draft"`
 	Author      bbUser     `json:"author"`
@@ -2265,7 +2595,7 @@ func (b *BitbucketProvider) FetchPR(ctx context.Context, t PRTarget, token strin
 		return PRMeta{}, err
 	}
 	m := PRMeta{
-		Number: pr.ID, Title: pr.Title, Author: pr.Author.name(),
+		Number: pr.ID, Title: pr.Title, Body: pr.Description, Author: pr.Author.name(),
 		State: "open", Merged: pr.State == "MERGED", Draft: pr.Draft,
 		BaseRef: pr.Destination.Branch.Name, HeadRef: pr.Source.Branch.Name,
 		HeadSHA: b.headSHA(ctx, t, token, pr),
@@ -2576,6 +2906,58 @@ func (b *BitbucketProvider) MergeStatus(ctx context.Context, t PRTarget, token s
 // Merge merges with the strategy the branch allows for req.Method. Bitbucket
 // takes no head-commit guard, so the head is checked here first; the window
 // between the two calls is the only one left.
+func (b *BitbucketProvider) FetchChecks(ctx context.Context, t PRTarget, token, headSHA string) (PRChecksSummary, error) {
+	if strings.TrimSpace(headSHA) == "" {
+		return summarizePRChecks("", nil), nil
+	}
+	var out struct {
+		Values []struct {
+			Key         string `json:"key"`
+			Name        string `json:"name"`
+			State       string `json:"state"` // SUCCESSFUL, FAILED, INPROGRESS, STOPPED
+			Description string `json:"description"`
+			URL         string `json:"url"`
+			CreatedOn   string `json:"created_on"`
+			UpdatedOn   string `json:"updated_on"`
+		} `json:"values"`
+	}
+	path := fmt.Sprintf("/repositories/%s/%s/commit/%s/statuses?pagelen=50", url.PathEscape(t.Owner), url.PathEscape(t.Repo), url.PathEscape(headSHA))
+	if _, err := bitbucketAPI(token).do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return summarizePRChecks(headSHA, nil), nil
+	}
+	var checks []PRCheck
+	for _, st := range out.Values {
+		status := "completed"
+		concl := "neutral"
+		switch strings.ToUpper(st.State) {
+		case "SUCCESSFUL":
+			concl = "success"
+		case "FAILED":
+			concl = "failure"
+		case "STOPPED":
+			concl = "cancelled"
+		case "INPROGRESS":
+			status = "in_progress"
+			concl = "pending"
+		}
+		name := st.Name
+		if name == "" {
+			name = st.Key
+		}
+		checks = append(checks, PRCheck{
+			ID:          st.Key,
+			Name:        name,
+			Status:      status,
+			Conclusion:  concl,
+			Summary:     st.Description,
+			URL:         st.URL,
+			StartedAt:   st.CreatedOn,
+			CompletedAt: st.UpdatedOn,
+		})
+	}
+	return summarizePRChecks(headSHA, checks), nil
+}
+
 func (b *BitbucketProvider) Merge(ctx context.Context, t PRTarget, token string, req PRMergeRequest) (PRMergeResult, error) {
 	pr, err := b.fetchPR(ctx, t, token)
 	if err != nil {
