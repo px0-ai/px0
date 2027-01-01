@@ -26,7 +26,7 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 - **Side-by-Side Diff & Code Peek:** Click any changed file, walkthrough hunk, entrypoint, or flow card to inspect live syntax-highlighted diffs or source right beside your mental model, or open it as a full tab in one click.
 
 ### Pull Requests, CI & Git
-- **Live PR strip & CI checks:** Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) from a compact top bar with a rendered PR description, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click AI rebase, and merge/squash/rebase.
+- **Live PR strip & CI checks:** Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) from a compact top bar with a rendered PR description, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click AI rebase, and merge/squash/rebase. `px0 -diff <ref>` reviews a local branch against the merge base it shares with `HEAD`.
 - **Blind Commit & Push:** Stage all local changes, generate a commit message following your configured commit instructions, commit, and push in one click (with click-to-cancel).
 - **Multi-workspace workbench:** Run `px0` with no arguments for a single-port launchpad showing live branch and local-change status per repo, `+ Launch PR URL` child-process launching, and `New tab` support.
 
@@ -77,6 +77,9 @@ px0 https://github.com/owner/repo/pull/123
 px0 https://gitlab.com/group/project/-/merge_requests/45
 px0 https://codeberg.org/owner/repo/pulls/7
 px0 https://bitbucket.org/workspace/repo/pull-requests/9
+
+# Review a local branch against the merge base it shares with main
+px0 -diff main
 
 # Remote or headless server mode
 px0 -host 0.0.0.0 -port 7777 ~/workspace
