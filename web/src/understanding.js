@@ -504,11 +504,25 @@ async function loadSuggestions() {
   }
 }
 
+let blindCommitJobId = 0;
+
 async function runBlindCommit(btn) {
-  if (!btn || btn.disabled) return;
-  const reset = () => {
+  if (!btn) return;
+  // Clicking while running cancels the active commit-message job
+  if (blindCommitJobId) {
+    const id = blindCommitJobId;
+    blindCommitJobId = 0;
+    try { await apiPost('/api/agent/cancel', { id }); } catch {}
     btn.disabled = false;
     btn.textContent = 'Blind Commit & Push';
+    showToast('×', 'Cancelled Blind Commit & Push');
+    return;
+  }
+  const reset = () => {
+    blindCommitJobId = 0;
+    btn.disabled = false;
+    btn.textContent = 'Blind Commit & Push';
+    btn.title = 'Stage all changes, generate a commit message with AI, commit, and push immediately';
   };
   btn.disabled = true;
   btn.textContent = 'Staging…';
@@ -531,12 +545,18 @@ async function runBlindCommit(btn) {
     return;
   }
 
+  blindCommitJobId = job.id;
+  btn.disabled = false; // allow clicking to cancel while running
+  btn.title = 'Click to cancel';
+
   const poll = async () => {
+    if (blindCommitJobId !== job.id) return;
     try {
       const j = await api('/api/agent/job', { id: job.id });
+      if (blindCommitJobId !== job.id) return;
       if (j.running) {
         const sec = Math.round((j.ms || 0) / 1000);
-        btn.textContent = sec >= 2 ? `Writing (${sec}s)…` : 'Writing message…';
+        btn.textContent = sec >= 2 ? `Writing (${sec}s) · Cancel` : 'Writing message…';
         setTimeout(poll, 500);
         return;
       }
@@ -551,6 +571,8 @@ async function runBlindCommit(btn) {
         showToast('!', 'Agent returned an empty commit message');
         return;
       }
+      blindCommitJobId = 0;
+      btn.disabled = true;
       btn.textContent = 'Committing…';
       await apiPostJson('/api/git/commit', { message: msg });
       const subject = msg.split('\n')[0].slice(0, 56);

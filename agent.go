@@ -664,7 +664,7 @@ func commitMessagePrompt(files []string, stat, diff, instruction string) string 
 	var b strings.Builder
 	b.WriteString("Write a git commit message for the staged changes below.\n")
 	b.WriteString("Rules: imperative mood, a concise summary line under 72 characters, a blank line before an optional body, and explain why rather than just what changed.\n")
-	b.WriteString("Output ONLY the commit message text -- no markdown code fences, no preamble, no explanation afterwards, and do not edit any files.\n")
+	b.WriteString("IMPORTANT: Do NOT call any tools, run commands, or read files -- everything you need is already included below. Respond immediately with ONLY the commit message text (no markdown code fences, no preamble, no explanation afterwards, and do not edit any files).\n")
 	if instruction != "" {
 		fmt.Fprintf(&b, "\nAdditional instructions from the user: %s\n", instruction)
 	}
@@ -685,6 +685,10 @@ func commitMessagePrompt(files []string, stat, diff, instruction string) string 
 		b.WriteString("\n")
 	}
 	if strings.TrimSpace(diff) != "" {
+		const maxCommitDiffBytes = 12 << 10
+		if len(diff) > maxCommitDiffBytes {
+			diff = diff[:maxCommitDiffBytes] + "\n... (diff truncated)\n"
+		}
 		b.WriteString("\nStaged diff:\n")
 		b.WriteString(diff)
 		b.WriteString("\n")
