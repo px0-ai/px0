@@ -559,8 +559,9 @@ export function drawTabs() {
   const rootName = (S.meta?.root || '').split(/[\\/]/).filter(Boolean).pop() || 'Workspace';
   const overviewTab =
     '<div class="tab tab-overview' + (inOverview ? ' active' : '') + '" data-tab-overview="1" title="' + esc(rootName) + ' — Changes, Architecture & Flows ({Mod+Shift+U})">' +
-    '<svg class="tab-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>' +
-    '<span class="tn">' + esc(rootName) + '</span></div>';
+    '<img class="tab-px0-logo logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" height="12">' +
+    '<img class="tab-px0-logo logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="px0" height="12">' +
+    '</div>';
   const fileTabs = S.tabs.map((t, i) =>
     '<div class="tab' + (!inOverview && i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
     '" title="' + esc(t.path) + (t.diffRef ? ' — in commit ' + esc(t.diffRef.slice(0, 7)) : '') + '">' +

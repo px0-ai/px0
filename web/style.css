@@ -6556,6 +6556,7 @@ body.in-understanding-mode .understanding-view {
   height: 100%;
   background: transparent;
   border-bottom: 0;
+  box-shadow: none;
   padding: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -6565,8 +6566,10 @@ body.in-understanding-mode .understanding-view {
 }
 #tabs.top-tabs .tab {
   height: 26px;
+  line-height: 24px;
   border-radius: 5px;
   border: 1px solid transparent;
+  box-shadow: none;
   padding: 0 10px;
   font-size: 12px;
   background: transparent;
@@ -6579,11 +6582,19 @@ body.in-understanding-mode .understanding-view {
 #tabs.top-tabs .tab.active {
   background: var(--bg);
   border: 1px solid var(--bd-strong);
+  box-shadow: none;
   color: var(--fg);
 }
 #tabs.top-tabs .tab.tab-overview.active {
   color: var(--accent-fg);
   border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--bd));
+}
+#side,
+.cu-thread-rail {
+  border-right-color: var(--bd);
+}
+.cu-peek {
+  border-left-color: var(--bd);
 }
 .cu-top-controls {
   display: inline-flex;
@@ -6764,4 +6775,16 @@ body.in-understanding-mode .understanding-view {
 .cu-commit-instr-link:hover {
   color: var(--accent-fg);
   text-decoration: underline;
+}
+
+/* px0 logo inside the pinned workspace tab */
+.tab-px0-logo {
+  height: 12px;
+  width: auto;
+  display: block;
+  flex: none;
+}
+:root[data-scheme="light"] .tab-px0-logo.logo-dark,
+:root:not([data-scheme="light"]) .tab-px0-logo.logo-light {
+  display: none;
 }

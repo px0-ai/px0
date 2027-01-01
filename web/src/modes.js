@@ -73,16 +73,25 @@ export function initModes() {
 
   initCodeUnderstanding();
 
-  const toggleSide = $('#btn-toggle-side');
-  if (toggleSide) {
-    toggleSide.onclick = () => {
-      if (currentMode === 'understanding') {
-        $('#cu-thread-rail')?.classList.toggle('collapsed');
-      } else {
-        document.body.classList.toggle('side-hidden');
-      }
-    };
-  }
+  const syncExpandBtn = () => {
+    const exp = $('#btn-expand-side');
+    if (!exp) return;
+    const collapsed = currentMode === 'understanding'
+      ? $('#cu-thread-rail')?.classList.contains('collapsed')
+      : document.body.classList.contains('side-hidden');
+    exp.hidden = !collapsed;
+  };
+  const toggleSidebar = () => {
+    if (currentMode === 'understanding') {
+      $('#cu-thread-rail')?.classList.toggle('collapsed');
+    } else {
+      document.body.classList.toggle('side-hidden');
+    }
+    syncExpandBtn();
+  };
+  $('#btn-toggle-side')?.addEventListener('click', toggleSidebar);
+  $('#btn-expand-side')?.addEventListener('click', toggleSidebar);
+  syncExpandBtn();
 
   // Keyboard shortcuts: Mod+Shift+U (Overview / Understand), Mod+Shift+C (active file tab)
   window.addEventListener('keydown', (e) => {
