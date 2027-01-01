@@ -6,9 +6,9 @@
 
 ---
 
-px0 is a code understanding and review workbench built for AI-authored software. It turns your browser into a zero-latency console where you grasp architecture, active changes, and CI health in seconds—and drop straight into verified source or diff tabs whenever you need ground truth.
+px0 is a **code understanding workbench** built for the age of AI-authored software. When agents write code faster than humans can read it line by line, the bottleneck is no longer typing—it is building an accurate mental model of how a system works and what a change actually does.
 
-As AI agents author more code from the terminal, engineering productivity is no longer constrained by how fast you type—it is constrained by how fast you can understand, verify, and ship changes. px0 replaces heavy, multi-gigabyte IDEs with a single static binary built around one unified tab bar: a pinned **workspace overview** alongside instant file, diff, walkthrough, and flow views.
+Point `px0` at any repository or pull request to land immediately on an instant overview of architecture, entrypoints, and active changes. Build a themed **Change Walkthrough**, trace any end-to-end **Execution Flow** with server-verified line anchors and inline follow-ups, inspect live **CI checks**, or open zero-latency source and diff tabs whenever you need ground truth—all inside a single static Go binary.
 
 - < 1 ms cold start
 - ~20–30 MB server daemon RAM (~100–180 MB total with browser tab, vs. VS Code's ~1,440 MB)
@@ -19,15 +19,21 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 
 ## Features
 
-- Instant workspace overview & code understanding: Land directly on a zero-latency overview showing uncommitted or PR changes with plain-English symbol summaries, key entrypoints, and core subsystems. Click any file to inspect its live diff or source in a side-by-side **Code Peek** drawer, or open full file tabs right beside the pinned `px0` tab.
-- Guided Change Walkthroughs & Execution Flows: Explicitly trigger a themed **Change Walkthrough** (Change Brief, Watch-Outs & Risks, Logical Change Themes with Before/After deltas, review progress, and diff hunk peeks) or trace any end-to-end **Execution Flow** as an interactive left-to-right diagram with pseudocode and server-verified line anchors.
-- Blind Commit & Push: Stage all local changes, generate an AI commit message following your configured commit instructions, commit, and push in one click (with click-to-cancel if a harness stalls).
-- Pull request review & live CI checks: Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) via a compact top PR strip—rendered PR description popover, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click agentic rebase, squash/merge, and branch push/pull.
-- Review workbench: Run `px0` with no arguments to open a unified launchpad on a single port showing live branch & local-change status per repo, `+ Launch PR URL` child-process launching, `New tab` support, and persistent recent/pinned workspaces.
-- Multi-turn agent threads: Anchor conversations to code ranges (`Alt+T`), stream live tool execution over Server-Sent Events, queue batch inline edits across files (`Alt+E`), and dispatch to Claude Code, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose.
-- Fast code navigation & diffs: Fuzzy file search (`Cmd/Ctrl+P`), symbol outline (`Cmd/Ctrl+Shift+O`), workspace regex search (`Cmd/Ctrl+Shift+F`), split/unified diffs with single-hunk staging, and optional zero-config LSP (`F12`, `Shift+F12`, Call Trails, inline diagnostics).
-- Remote-first & lightweight: Spin up on any remote server, VM, or container in `< 1 ms` (`-host 0.0.0.0`) with sandboxed traversal guards and origin verification—virtualized rendering handles 400,000-line files smoothly and frees idle memory automatically.
-- Rich viewers & quick edits: 14 built-in themes, rendered Markdown with Mermaid diagrams, CSV/TSV table view, image inspector, and in-place quick edits (`Cmd/Ctrl+E`, `Cmd/Ctrl+S`).
+### Code Understanding
+- **Instant workspace overview:** Zero-latency landing view (`0 ms`, zero tokens) mapping active local/PR changes with plain-English symbol summaries, real code entrypoints, and core subsystems.
+- **Guided Change Walkthroughs:** Explicitly build a structured walkthrough for long PRs or local diffs—**Change Brief**, **Watch-Outs & Risks**, and **Logical Change Themes** with `Before`/`After` deltas, review progress, and per-theme flow tracing.
+- **Interactive Execution Flows:** Trace any request path, subsystem, or CI failure as a left-to-right diagram with syntax-highlighted pseudocode, server-verified `# L<n>` line anchors, **Hide pseudocode (`P`)**, **Fit to screen**, and multi-turn inline follow-ups stacked right inside each card.
+- **Side-by-Side Diff & Code Peek:** Click any changed file, walkthrough hunk, entrypoint, or flow card to inspect live syntax-highlighted diffs or source right beside your mental model—or open it as a full tab in one click.
+
+### Pull Requests, CI & Git
+- **Live PR strip & CI checks:** Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) from a compact top bar—rendered PR description, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click AI rebase, and merge/squash/rebase.
+- **Blind Commit & Push:** Stage all local changes, generate a commit message following your configured commit instructions, commit, and push in one click (with click-to-cancel).
+- **Multi-workspace workbench:** Run `px0` with no arguments for a single-port launchpad showing live branch and local-change status per repo, `+ Launch PR URL` child-process launching, and `New tab` support.
+
+### Fast Ground-Truth Reading & Delegation
+- **Zero-latency code navigation:** Fuzzy file search (`Cmd/Ctrl+P`), workspace regex search (`Cmd/Ctrl+Shift+F`), symbol outline (`Cmd/Ctrl+Shift+O`), split/unified diffs with single-hunk staging, and optional zero-config LSP (`F12`, `Shift+F12`, Call Trails, inline diagnostics).
+- **Harness-agnostic agent handoff:** Anchor multi-turn Threads (`Alt+T`) or inline edits (`Alt+E`) to code ranges and dispatch to Claude Code, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose.
+- **Remote-first & rich viewers:** Run on any VM or container (`-host 0.0.0.0`) with virtualized rendering for 400,000-line files, 14 themes, Markdown + Mermaid preview, CSV/TSV table view, image inspector, and quick in-place edits (`Cmd/Ctrl+E`).
 
 ## Installation
 

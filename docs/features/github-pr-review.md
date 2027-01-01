@@ -148,7 +148,7 @@ Drafted review comments appear in the PR top bar and inline across files:
 - Comments stay drafts until they are batch-applied or submitted. Drafts are saved outside the repository, per pull request, so reopening the same PR, with `px0 <pr-url>` or from the [workbench](workbench.md), brings them back.
 
 ### 5. Submitting Reviews
-The PR review bar at the bottom of the screen (right above the comments panel) holds the review summary and the verdict buttons:
+Clicking **`Review ▾`** in the top PR strip opens the review popover with the review summary box and verdict buttons:
 - **Submit Review**: feedback without an approval status (available to every reviewer with a token).
 - **Approve** / **Request Changes**: available when your token has push access to the repository.
 - Submitting sends every draft comment and the summary together. How each forge records them is in [Forge Differences](#forge-differences).

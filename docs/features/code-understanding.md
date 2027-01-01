@@ -37,7 +37,8 @@ Tracing any question, entrypoint, subsystem, or theme (`POST /api/understanding/
 
 * **Rich Flow Cards:** Each stage displays its subsystem layer, plain-English summary, input → output shape, optional `Added` / `Modified` / `Removed` change badge + `Before`/`After` delta, and syntax-highlighted pseudocode with `# L<n>` anchors.
 * **Deterministic Line Verification (`POST /api/understanding/verify`):** After a flow renders, px0 verifies every node's file path and line range on disk and attaches a `✓ Verified` (or `⚠ Unverified`) badge.
-* **Keyboard Navigation:** Step through connected nodes with `←`, `→`, `↑`, `↓`, zoom/fit via the canvas toolbar, or ask inline follow-up questions directly on any box.
+* **Keyboard Navigation & Controls:** Step through connected nodes with `←`, `→`, `↑`, `↓`, press `P` (or click **Hide pseudocode**) to collapse/expand all pseudocode in place without changing zoom, and click **Fit to screen** to frame the entire flow.
+* **Multi-Turn Inline Follow-Ups:** Ask a follow-up directly on any card; answers stack cleanly above that card's input box (with clickable `file:line` links) so you can ask follow-ups on follow-ups without leaving the workflow.
 
 ---
 
