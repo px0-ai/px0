@@ -782,9 +782,14 @@ func (s *Server) handleCodeUnderstanding(w http.ResponseWriter, r *http.Request)
 		}
 		var coreFiles []string
 		for _, m := range modules {
-			if m.Name == "(root)" || strings.HasPrefix(m.Name, "internal/") || m.Name == "src" {
+			if m.Name == "(root)" || strings.HasPrefix(m.Name, "internal/") || m.Name == "src" || m.Name == "web/src" {
 				for _, f := range m.Files {
-					if !isTestFile(f.Path) && len(coreFiles) < 5 {
+					base := filepath.Base(f.Path)
+					ext := strings.ToLower(filepath.Ext(f.Path))
+					if isTestFile(f.Path) || strings.HasPrefix(base, ".") || ext == ".md" || ext == ".txt" || ext == ".json" || ext == ".mod" || ext == ".sum" || ext == "" {
+						continue
+					}
+					if len(coreFiles) < 5 {
 						coreFiles = append(coreFiles, f.Path)
 					}
 				}

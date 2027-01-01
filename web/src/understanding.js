@@ -84,6 +84,17 @@ export function initCodeUnderstanding() {
     };
   }
 
+  $('#cu-exp-files')?.addEventListener('click', () => {
+    $('#footer-actions [data-action="quick-open"]')?.click();
+  });
+  $('#cu-exp-search')?.addEventListener('click', () => {
+    $('#footer-actions [data-action="search"]')?.click();
+  });
+  $('#cu-exp-browse')?.addEventListener('click', () => {
+    const first = cuTraceExamples[0]?.path || '';
+    cuHooks.jumpToCode(first, 1, 'Browse code');
+  });
+
   $('#cu-peek-mode')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-peek-mode]');
     if (!btn || !cuPeekNode) return;
@@ -363,7 +374,44 @@ async function loadSuggestions() {
       sumEl.textContent = `${data.totalFiles || 0} files${topLangs ? ` in ${topLangs}` : ''}${chgSuffix}`;
     }
 
-    // 1. Active Changes: hidden completely when clean; adapts cleanly for uncommitted vs unpushed vs PR
+    // 1. Clean-repo Explore section (shown when there are no active changes)
+    const exploreSec = $('#cu-ov-explore');
+    const rpathEl = $('#cu-ov-reading-path');
+    if (exploreSec) {
+      exploreSec.hidden = hasChanges;
+      if (!hasChanges && rpathEl) {
+        const steps = Array.isArray(data.readingPath) ? data.readingPath : [];
+        if (steps.length) {
+          rpathEl.hidden = false;
+          rpathEl.innerHTML = steps.map((st, idx) => `
+            <div class="cu-rpath-step">
+              <div class="cu-rpath-head">
+                <span class="cu-rpath-num">${String(idx + 1).padStart(2, '0')}</span>
+                <strong>${esc(st.title)}</strong>
+                <span class="cu-rpath-desc">${esc(st.description)}</span>
+              </div>
+              <div class="cu-rpath-files">
+                ${(st.files || []).map(f => `<button type="button" class="cu-wt-file-pill" data-rpath-file="${esc(f)}" title="Peek ${esc(f)} (double-click to open full tab)">${esc(f)}</button>`).join('')}
+              </div>
+            </div>
+          `).join('');
+          rpathEl.querySelectorAll('[data-rpath-file]').forEach(btn => {
+            btn.onclick = () => {
+              const f = btn.dataset.rpathFile;
+              if (f) openCodePeek({ id: `rp:${f}`, file: f, startLine: 0, endLine: 0, title: f }, { mode: 'source' });
+            };
+            btn.ondblclick = () => {
+              const f = btn.dataset.rpathFile;
+              if (f) cuHooks.jumpToCode(f, 1, 'Reading path');
+            };
+          });
+        } else {
+          rpathEl.hidden = true;
+        }
+      }
+    }
+
+    // 2. Active Changes: hidden completely when clean; adapts cleanly for uncommitted vs unpushed vs PR
     if (changesSec) {
       changesSec.hidden = !hasChanges;
       const blindBtn = $('#cu-blind-commit');

@@ -375,6 +375,23 @@
                     <div id="cu-trace-examples" class="cu-trace-examples"></div>
                   </div>
 
+                  <!-- Clean-repo Code Exploration strip (shown only when there are no active changes) -->
+                  <section id="cu-ov-explore" class="cu-ov-section" hidden>
+                    <div class="cu-explore-card">
+                      <div class="cu-explore-info">
+                        <div class="cu-wt-cta-kicker">WORKING TREE CLEAN</div>
+                        <h2>Explore this codebase</h2>
+                        <p>Jump straight into files, search across the repo, or follow the guided reading path below.</p>
+                      </div>
+                      <div class="cu-explore-acts">
+                        <button type="button" id="cu-exp-files" class="cu-btn-secondary" title="Quick open any file ({Mod+P})">Find file <kbd data-caps="Mod+P"></kbd></button>
+                        <button type="button" id="cu-exp-search" class="cu-btn-secondary" title="Search across all files ({Mod+Shift+F})">Search code <kbd data-caps="Mod+Shift+F"></kbd></button>
+                        <button type="button" id="cu-exp-browse" class="cu-btn-primary" title="Open the main entrypoint and file explorer">Browse code →</button>
+                      </div>
+                    </div>
+                    <div id="cu-ov-reading-path" class="cu-ov-rpath" hidden></div>
+                  </section>
+
                   <!-- Active Changes (human-scannable list + explicit Walkthrough CTA) -->
                   <section id="cu-ov-changes" class="cu-ov-section" hidden>
                     <div class="cu-wt-cta">

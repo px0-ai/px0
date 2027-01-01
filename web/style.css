@@ -6896,3 +6896,77 @@ body.in-understanding-mode .understanding-view {
   padding-top: 8px;
   border-top: 1px dashed var(--bd);
 }
+
+/* Clean-repo Explore Code strip & Guided Reading Path */
+.cu-explore-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--bd);
+  background: var(--bg2);
+}
+.cu-explore-info h2 {
+  margin: 0 0 4px;
+  font: 600 15px/1.3 var(--ui);
+  color: var(--fg);
+}
+.cu-explore-info p {
+  margin: 0;
+  font: 12px/1.4 var(--ui);
+  color: var(--dim);
+}
+.cu-explore-acts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cu-explore-acts kbd {
+  margin-left: 5px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid var(--bd);
+  background: var(--bg2);
+  font: 10.5px var(--mono);
+  color: var(--dim);
+}
+.cu-ov-rpath {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+.cu-rpath-step {
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--bd);
+  background: var(--bg2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cu-rpath-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font: 12.5px/1.35 var(--ui);
+}
+.cu-rpath-num {
+  font: 600 11px var(--mono);
+  color: var(--accent-fg);
+}
+.cu-rpath-head strong { color: var(--fg); }
+.cu-rpath-desc {
+  flex-basis: 100%;
+  font: 11.5px/1.35 var(--ui);
+  color: var(--dim);
+}
+.cu-rpath-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
