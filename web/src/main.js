@@ -32,7 +32,7 @@ import { initPRScope } from './prscope.js';
 import { initEditView } from './editview.js';
 import { initNewItem } from './newitem.js';
 import { initTips, startTipsAsync } from './tips.js';
-import { initModes } from './modes.js';
+import { initModes, setMode } from './modes.js';
 
 // Initialize all subsystems
 initRenderer();
@@ -167,7 +167,8 @@ initPRScope();
       window.history.replaceState({}, '', cleanUrl);
     } catch {}
   } else {
-    if (hasGitChanges) await selectChangedFileTab();
+    // Land on the unified pinned Overview tab (instant architecture + active changes).
+    setMode('understanding');
   }
 
   if (inGitMode()) {

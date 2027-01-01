@@ -17,20 +17,14 @@
 </head>
 <body class="right-hidden threads-hidden">
 <div id="app">
-  <!-- Top Control Bar (Level 1 Menu): Mode toggle + PR strip + View actions -->
+  <!-- Single Unified Top Bar: Sidebar toggle + Tabs (Overview + Files) + PR strip + Context actions -->
   <header id="main-top-bar" class="main-top-bar">
-    <!-- Workplace mode switch: Read and Understand -->
-    <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode">
-      <button id="btn-mode-code" class="active" title="Read Mode ({Mod+Shift+C})">
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-        <span>Read</span>
-      </button>
-      <button id="btn-mode-understanding" title="Understand Mode — Change Walkthrough & Flow Diagrams ({Mod+Shift+U})">
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
-        <span>Understand</span>
-        <span id="mode-understand-dot" class="mode-dot" hidden title="Changes ready to walk through"></span>
-      </button>
-    </div>
+    <button id="btn-toggle-side" class="top-bar-btn" type="button" title="Toggle sidebar ({Mod+B})" aria-label="Toggle sidebar">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+    </button>
+
+    <!-- Unified Tab Strip: pinned Overview tab + open file/diff tabs -->
+    <div id="tabs" class="top-tabs"></div>
 
     <!-- Compact single-line PR Context Strip (shown only in PR mode) -->
     <div id="pr-top-strip" class="pr-top-strip" hidden>
@@ -56,6 +50,16 @@
     </div>
 
     <div class="main-top-bar-spacer"></div>
+
+    <!-- Understand-tab controls (shown only when Overview / Walkthrough / Flow is active) -->
+    <div id="cu-top-controls" class="cu-top-controls" hidden>
+      <span id="cu-status-badge" class="cu-status-badge" hidden></span>
+      <button type="button" id="cu-cancel-run" class="cu-header-btn" hidden title="Cancel active trace">Cancel</button>
+      <div class="cu-header-agent" id="cu-ask-form">
+        <select class="agent-harness-select" id="cu-ask-harness" title="Coding harness"></select>
+        <select class="agent-model-select" id="cu-ask-model" title="Model"></select>
+      </div>
+    </div>
 
     <!-- View-mode switches: Diff, Markdown preview, Edit controls, Sidebar toggle -->
     <div id="view-switches">
@@ -236,9 +240,6 @@
 
   <!-- SECTION: Main Editor Area -->
   <main id="main">
-    <!-- File Tabs (Level 2: directly below top menu bar) -->
-    <div id="tabs"></div>
-
     <!-- Virtualized Code Editor Viewport -->
     <div id="editor">
       <!-- #viewport handles scrolling; #sizer sets full document scroll height; #rows renders only visible DOM rows -->
@@ -284,30 +285,6 @@
         </div>
       </div>
       <div id="minimap-hits"></div>
-
-      <!-- Welcome / Empty State Screen -->
-      <div id="empty">
-        <div class="empty-inner">
-          <div class="empty-logo">
-            <img class="logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" width="160" height="60">
-            <img class="logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="px0" width="160" height="60">
-            <span id="empty-ver"></span>
-          </div>
-          <dl>
-            <dt data-caps="Mod+K"></dt><dd>quick search / palette</dd>
-            <dt data-caps="Mod+P"></dt><dd>go to file</dd>
-            <dt data-caps="Mod+Shift+F"></dt><dd>search everywhere</dd>
-            <dt data-caps="Mod+Shift+O"></dt><dd>go to symbol</dd>
-            <dt data-caps="Mod+F"></dt><dd>find in file</dd>
-            <dt data-caps="Mod+G"></dt><dd>go to line</dd>
-            <dt data-caps="F12"></dt><dd>go to definition</dd>
-            <dt data-caps="Shift+F12"></dt><dd>find all references</dd>
-            <dt>hover</dt><dd>type and docs</dd>
-            <dt data-caps="Mod+,"></dt><dd>settings</dd>
-            <dt data-caps="?"></dt><dd>all shortcuts</dd>
-          </dl>
-        </div>
-      </div>
 
       <!-- Hovercard: Type signature, documentation, and quick AI/Usages actions -->
       <div id="hovercard" hidden></div>
@@ -359,85 +336,68 @@
       <div id="pr-comment-list" class="pr-comment-list" hidden></div>
     </div>
 
-    <!-- Understand Mode Workspace: Instant Architecture & Changes Explorer + Deep-Dive Walkthroughs & Flows -->
+    <!-- Understand Workspace: Instant Architecture & Changes Overview + Deep-Dive Walkthroughs & Flows -->
     <div id="understanding-view" class="understanding-view" hidden>
       <div id="cu-workspace" class="cu-workspace">
         <aside id="cu-thread-rail" class="cu-thread-rail">
-          <div class="cu-rail-top">
-            <button type="button" id="cu-new-thread" class="cu-nav-overview active" title="System & Changes Overview">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-              <span>Overview</span>
-            </button>
-          </div>
           <div class="cu-rail-sec">
-            <span>Walkthroughs &amp; Flows</span>
+            <span>History</span>
           </div>
           <div id="cu-thread-list" class="cu-thread-list"></div>
         </aside>
         <div id="cu-main" class="cu-main">
-          <header class="cu-header">
-            <div class="cu-header-left">
-              <button type="button" id="cu-toggle-rail" class="mini" title="Toggle sidebar" aria-label="Toggle sidebar">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
-              </button>
-              <span id="cu-active-title" class="cu-active-title">Overview</span>
-              <span id="cu-active-summary" class="cu-active-summary" hidden></span>
-            </div>
-            <div class="cu-header-right">
-              <span id="cu-status-badge" class="cu-status-badge" hidden></span>
-              <button type="button" id="cu-cancel-run" class="cu-header-btn" hidden title="Cancel active trace">Cancel</button>
-              <div class="cu-header-agent" id="cu-ask-form">
-                <select class="agent-harness-select" id="cu-ask-harness" title="Coding harness"></select>
-                <select class="agent-model-select" id="cu-ask-model" title="Model"></select>
-              </div>
-            </div>
-          </header>
-
           <!-- Main Split Area: Overview / Walkthrough / Flow Canvas on left, Code/Diff Peek on right -->
           <div id="cu-flow-wrap" class="cu-flow-wrap">
             <div class="cu-canvas-pane">
               <!-- Instant Overview Dashboard (0ms static architecture & live changes map) -->
               <div id="cu-empty" class="cu-overview">
                 <div class="cu-ov-inner">
-                  <!-- Sleek top command bar to trace any custom execution flow -->
-                  <div class="cu-trace-bar">
-                    <svg class="cu-trace-bar-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
-                    <input id="cu-ask-input" class="cu-trace-bar-input" type="text" placeholder="Trace an execution flow (e.g. HTTP request lifecycle, git sync to sidebar)…" autocomplete="off">
-                    <button type="button" id="cu-ask-send" class="cu-btn-primary cu-trace-bar-btn">Trace Flow</button>
+                  <!-- Clean Hero + Inline Trace Bar -->
+                  <div class="cu-ov-hero">
+                    <div class="cu-ov-hero-text">
+                      <h1 id="cu-ov-repo-name" class="cu-ov-repo-name">Overview</h1>
+                      <p id="cu-repo-summary" class="cu-ov-repo-sub"></p>
+                    </div>
+                    <div id="cu-ov-langs" class="cu-ov-langs"></div>
                   </div>
 
-                  <!-- Active Changes Banner + Instant Changed Files & Symbols (only when changes exist) -->
+                  <div class="cu-trace-bar">
+                    <svg class="cu-trace-bar-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
+                    <input id="cu-ask-input" class="cu-trace-bar-input" type="text" placeholder="Trace any flow in this codebase (e.g. how a PR review submits to GitHub)…" autocomplete="off">
+                    <button type="button" id="cu-ask-send" class="cu-btn-primary cu-trace-bar-btn">Trace</button>
+                  </div>
+
+                  <!-- Active Changes (human-scannable list + explicit Walkthrough CTA) -->
                   <section id="cu-ov-changes" class="cu-ov-section" hidden>
                     <div class="cu-wt-cta">
                       <div class="cu-wt-cta-info">
-                        <div class="cu-wt-cta-kicker" id="cu-wt-cta-kicker">LOCAL CHANGES</div>
-                        <h2 id="cu-wt-cta-title">Active Changes</h2>
-                        <p id="cu-wt-cta-sub">Inspect changed files &amp; symbols below, or generate a themed AI walkthrough with watch-outs.</p>
+                        <div class="cu-wt-cta-kicker" id="cu-wt-cta-kicker">Uncommitted changes</div>
+                        <h2 id="cu-wt-cta-title">Uncommitted changes</h2>
+                        <p id="cu-wt-cta-sub">Click any file below to inspect its diff, or build a guided walkthrough of behavioral changes and risks.</p>
                       </div>
                       <div class="cu-wt-cta-act">
-                        <button type="button" id="cu-start-walkthrough" class="cu-btn-primary">Generate Walkthrough</button>
+                        <div class="cu-wt-cta-btns">
+                          <button type="button" id="cu-blind-commit" class="cu-btn-secondary" title="Stage all changes, generate a commit message with AI, and commit immediately">Blind Commit</button>
+                          <button type="button" id="cu-start-walkthrough" class="cu-btn-primary">Build walkthrough</button>
+                        </div>
+                        <a id="cu-commit-instructions" class="cu-commit-instr-link" href="#" role="button" title="Configure commit message instructions for AI in Settings">commit instructions</a>
                       </div>
                     </div>
-                    <div id="cu-ov-changed-list" class="cu-ov-changed-list"></div>
+                    <div id="cu-ov-changed-list" class="cu-ov-changed-table"></div>
                   </section>
 
-                  <!-- Codebase Architecture Strip: Languages + Entrypoints -->
-                  <section id="cu-ov-arch" class="cu-ov-section">
-                    <div class="cu-ov-sec-head">
-                      <span class="cu-wt-sec-label">Entrypoints</span>
-                      <div id="cu-ov-langs" class="cu-ov-langs"></div>
-                    </div>
-                    <div id="cu-ov-entrypoints" class="cu-ov-grid"></div>
-                  </section>
+                  <!-- 2-Column Comprehension Layout: Start Reading + Architecture -->
+                  <div class="cu-ov-two-col">
+                    <section id="cu-ov-arch" class="cu-ov-section">
+                      <div class="cu-wt-sec-label">Start reading</div>
+                      <div id="cu-ov-entrypoints" class="cu-ov-stack"></div>
+                    </section>
 
-                  <!-- Subsystems / Modules Map -->
-                  <section id="cu-ov-mods-sec" class="cu-ov-section">
-                    <div class="cu-ov-sec-head">
-                      <span class="cu-wt-sec-label">Subsystems &amp; Modules</span>
-                      <span id="cu-repo-summary" class="cu-ov-summary-inline"></span>
-                    </div>
-                    <div id="cu-ov-modules" class="cu-ov-grid"></div>
-                  </section>
+                    <section id="cu-ov-mods-sec" class="cu-ov-section">
+                      <div class="cu-wt-sec-label">Architecture</div>
+                      <div id="cu-ov-modules" class="cu-ov-stack"></div>
+                    </section>
+                  </div>
                 </div>
               </div>
 
@@ -480,16 +440,6 @@
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- Floating Jump Return Pill (shown in Code Mode when jumped from Code Understanding) -->
-    <div id="cu-return-pill" class="cu-return-pill" hidden>
-      <span class="cu-return-icon">&#8617;</span>
-      <span id="cu-return-label">Jumped from: Code Understanding</span>
-      <button id="btn-return-to-understanding" class="cu-return-btn" title="Return to Code Understanding ({Mod+Shift+U})">
-        Back to Flow <kbd data-caps="Mod+Shift+U">Mod+Shift+U</kbd>
-      </button>
-      <button id="btn-dismiss-cu-return" class="cu-return-close" title="Dismiss">&times;</button>
     </div>
 
     <!-- PR CI Checks Popover (anchored under #pr-ci-pill) -->

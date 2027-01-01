@@ -3888,17 +3888,27 @@ body.hide-git-gutter .g-git, body.hide-git-gutter [class*="git-"] { display: non
   background: var(--on-accent);
 }
 
-/* Full-screen Code Understanding Mode: hide Code Navigator chrome */
+/* Unified tab bar stays visible across Overview, Walkthroughs, Flows, and File tabs */
 body.in-understanding-mode #side,
 body.in-understanding-mode #resizer,
-body.in-understanding-mode #tabs,
 body.in-understanding-mode #editor,
 body.in-understanding-mode #pr-bar,
-body.in-understanding-mode #status,
 body.in-understanding-mode #md-switch,
 body.in-understanding-mode #diff-switch,
 body.in-understanding-mode #edit-switch {
   display: none !important;
+}
+.tab.tab-overview {
+  padding-right: 11px;
+  font-weight: 600;
+}
+.tab.tab-overview .tab-icon {
+  color: var(--accent-fg);
+  margin-right: 5px;
+  flex: none;
+}
+.tab.tab-overview.active {
+  color: var(--accent-fg);
 }
 body.in-understanding-mode #main {
   flex: 1;
@@ -6513,4 +6523,233 @@ body.in-understanding-mode .understanding-view {
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 7px;
+}
+
+/* ==========================================================================
+   Single Unified Top Bar (#tabs inside #main-top-bar) & Crisp Borders/Copy
+   ========================================================================== */
+:root {
+  --bd: color-mix(in srgb, var(--fg) 14%, transparent);
+  --bd-strong: color-mix(in srgb, var(--fg) 24%, transparent);
+}
+#main-top-bar {
+  height: 38px;
+  padding: 0 10px;
+  gap: 8px;
+  border-bottom: 1px solid var(--bd);
+}
+#tabs.top-tabs {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  background: transparent;
+  border-bottom: 0;
+  padding: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  gap: 4px;
+}
+#tabs.top-tabs .tab {
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  padding: 0 10px;
+  font-size: 12px;
+  background: transparent;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+#tabs.top-tabs .tab:hover {
+  background: var(--bg3);
+  border-color: var(--bd);
+}
+#tabs.top-tabs .tab.active {
+  background: var(--bg);
+  border: 1px solid var(--bd-strong);
+  color: var(--fg);
+}
+#tabs.top-tabs .tab.tab-overview.active {
+  color: var(--accent-fg);
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--bd));
+}
+.cu-top-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.cu-header-agent select,
+.cu-trace-bar,
+.cu-ov-lang,
+.cu-ov-changed-table,
+.cu-ov-row-card,
+.cu-ov-trace-mini,
+.pr-top-pill,
+.top-bar-btn {
+  border-color: var(--bd);
+}
+.cu-ov-trace-mini:hover,
+.cu-ov-row-card:hover,
+.cu-trace-bar:focus-within,
+.pr-top-pill:hover,
+.top-bar-btn:hover {
+  border-color: var(--accent);
+}
+.cu-btn-primary {
+  border: 1px solid color-mix(in srgb, var(--accent) 80%, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+.cu-rail-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 6px;
+}
+.cu-rail-home-btn {
+  padding: 2px 7px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--bg3);
+  color: var(--dim);
+  font: 500 10.5px var(--ui);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.cu-rail-home-btn:hover { color: var(--fg); border-color: var(--accent); }
+
+.cu-ov-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 4px;
+}
+.cu-ov-repo-name {
+  margin: 0 0 2px;
+  font: 600 19px/1.2 var(--ui);
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+.cu-ov-repo-sub {
+  margin: 0;
+  font: 13px/1.4 var(--ui);
+  color: var(--dim);
+}
+
+.cu-ov-changed-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg2);
+  overflow: hidden;
+}
+.cu-ov-chg-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.cu-ov-chg-line:last-child { border-bottom: 0; }
+.cu-ov-chg-line:hover { background: var(--bg3); }
+.cu-ov-chg-line.is-active {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg2));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.cu-ov-chg-line .cu-ov-path {
+  flex: 0 0 210px;
+  max-width: 210px;
+}
+.cu-ov-chg-desc {
+  flex: 1;
+  min-width: 0;
+  font: 12.5px/1.35 var(--ui);
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-ov-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+@media (max-width: 820px) {
+  .cu-ov-two-col { grid-template-columns: 1fr; }
+}
+.cu-ov-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cu-ov-row-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.cu-ov-row-card:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg2));
+}
+.cu-ov-row-main {
+  min-width: 0;
+  flex: 1;
+}
+.cu-ov-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 2px;
+}
+
+/* Blind Commit CTA alongside Build walkthrough */
+.cu-wt-cta-act {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+.cu-wt-cta-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cu-btn-secondary {
+  padding: 6px 13px;
+  border-radius: 6px;
+  border: 1px solid var(--bd-strong);
+  background: var(--bg3);
+  color: var(--fg);
+  font: 600 12.5px/1.3 var(--ui);
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.cu-btn-secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg3));
+}
+.cu-btn-secondary:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.cu-commit-instr-link {
+  font: 11px/1.3 var(--ui);
+  color: var(--dim);
+  text-decoration: none;
+}
+.cu-commit-instr-link:hover {
+  color: var(--accent-fg);
+  text-decoration: underline;
 }

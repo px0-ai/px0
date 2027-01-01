@@ -84,8 +84,6 @@ type Server struct {
 
 	workbenchURL string // the workbench's base path, when this px0 is one of its workspaces
 
-	pseudoCache *pseudocodeCache
-
 	lastReq atomic.Int64 // unix nanos of the most recent request
 
 	// streamsDone closes when the HTTP server starts shutting down, so event
@@ -232,8 +230,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/understanding/walkthrough"), s.handleUnderstandingWalkthrough)
 	s.mux.HandleFunc(s.routePath("/api/understanding/followup"), s.handleUnderstandingFollowup)
 	s.mux.HandleFunc(s.routePath("/api/understanding/verify"), s.handleUnderstandingVerify)
-	s.mux.HandleFunc(s.routePath("/api/understanding/pseudocode"), s.handleUnderstandingPseudocode)
-	s.mux.HandleFunc(s.routePath("/api/understanding/pseudocode/cache"), s.handleUnderstandingPseudocodeCache)
 	s.mux.HandleFunc(s.routePath("/api/settings"), s.handleSettings)
 	s.mux.HandleFunc(s.routePath("/api/pr/meta"), s.handlePRMeta)
 	s.mux.HandleFunc(s.routePath("/api/pr/checks"), s.handlePRChecks)
@@ -265,7 +261,6 @@ func NewServer(ix *Index, lsp *lspManager, basePaths ...string) *Server {
 	s.session = newSessionManager(s.basePath, ix.Root())
 	s.gitWatcher = NewGitWatcher(ix)
 	s.gitWatcher.Start(context.Background())
-	s.pseudoCache = newPseudocodeCache(64)
 	s.registerRoutes()
 	s.lastReq.Store(time.Now().UnixNano())
 	go s.scavenge()

@@ -121,10 +121,6 @@ export function updateGitPanel(payload) {
   }
   const staged = payload?.staged ? Object.keys(payload.staged).length : 0;
   const unstaged = payload?.files ? Object.keys(payload.files).length : 0;
-  const modeDot = $('#mode-understand-dot');
-  if (modeDot) {
-    modeDot.hidden = !(staged > 0 || unstaged > 0 || !!S.meta?.pr);
-  }
   // Keep Read mode calm: collapse the git panel by default when working tree is clean,
   // unless the user explicitly toggled it.
   if (!gitPanelUserToggled && panel()) {

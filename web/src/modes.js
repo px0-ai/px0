@@ -1,60 +1,56 @@
 // web/src/modes.js
-// Workplace mode switcher: Code Mode <-> Code Understanding Mode.
+// Unified tab view switcher: pinned Overview/Understand tab <-> File/Diff tabs.
 import { $ } from './state.js';
-import { openFile } from './tabs.js';
+import { openFile, drawTabs } from './tabs.js';
 import { setUnderstandHandler } from './selbar.js';
 import {
   initCodeUnderstanding,
   loadCodeUnderstanding,
+  showOverview,
   disconnectUnderstandingStream,
   setUnderstandingHooks,
   queueUnderstandingTarget,
 } from './understanding.js';
 
 let currentMode = 'code'; // 'code' | 'understanding'
-let lastJumpContext = null; // { path, line, label }
 
 export function getMode() {
   return currentMode;
 }
 
-export function setMode(mode) {
+export function setMode(mode, { resetToOverview = false } = {}) {
   if (mode !== 'code' && mode !== 'understanding') mode = 'code';
   currentMode = mode;
 
-  const btnCode = $('#btn-mode-code');
-  const btnUnderstanding = $('#btn-mode-understanding');
   const understandingView = $('#understanding-view');
   const editorEl = $('#editor');
-  const returnPill = $('#cu-return-pill');
   const viewSwitches = $('#view-switches');
+  const cuControls = $('#cu-top-controls');
 
   document.body.classList.toggle('in-understanding-mode', mode === 'understanding');
-  if (btnCode) btnCode.classList.toggle('active', mode === 'code');
-  if (btnUnderstanding) btnUnderstanding.classList.toggle('active', mode === 'understanding');
   if (viewSwitches) viewSwitches.hidden = mode !== 'code';
+  if (cuControls) cuControls.hidden = mode !== 'understanding';
 
   if (mode === 'understanding') {
     if (editorEl) editorEl.hidden = true;
     if (understandingView) understandingView.hidden = false;
-    if (returnPill) returnPill.hidden = true;
-    loadCodeUnderstanding();
+    drawTabs();
+    if (resetToOverview) {
+      showOverview();
+    } else {
+      loadCodeUnderstanding();
+    }
   } else {
     if (editorEl) editorEl.hidden = false;
     if (understandingView) understandingView.hidden = true;
     disconnectUnderstandingStream();
-    if (lastJumpContext && returnPill) {
-      returnPill.hidden = false;
-      const lbl = $('#cu-return-label');
-      if (lbl) lbl.textContent = `Jumped from: ${lastJumpContext.label || 'Code Understanding'}`;
-    }
+    drawTabs();
   }
 }
 
 export function initModes() {
   setUnderstandingHooks({
-    jumpToCode: (path, line, label) => {
-      lastJumpContext = { path, line, label: label || 'Code Understanding' };
+    jumpToCode: (path, line) => {
       setMode('code');
       if (path) openFile(path, { line: line || 1 });
     },
@@ -77,29 +73,18 @@ export function initModes() {
 
   initCodeUnderstanding();
 
-  const btnCode = $('#btn-mode-code');
-  const btnUnderstanding = $('#btn-mode-understanding');
-  if (btnCode) btnCode.onclick = () => setMode('code');
-  if (btnUnderstanding) btnUnderstanding.onclick = () => setMode('understanding');
-
-  const returnBtn = $('#btn-return-to-understanding');
-  if (returnBtn) {
-    returnBtn.onclick = () => {
-      lastJumpContext = null;
-      setMode('understanding');
-    };
-  }
-  const dismissBtn = $('#btn-dismiss-cu-return');
-  if (dismissBtn) {
-    dismissBtn.onclick = () => {
-      lastJumpContext = null;
-      const pill = $('#cu-return-pill');
-      if (pill) pill.hidden = true;
+  const toggleSide = $('#btn-toggle-side');
+  if (toggleSide) {
+    toggleSide.onclick = () => {
+      if (currentMode === 'understanding') {
+        $('#cu-thread-rail')?.classList.toggle('collapsed');
+      } else {
+        document.body.classList.toggle('side-hidden');
+      }
     };
   }
 
-  // Keyboard shortcuts: Mod+Shift+U (Code Understanding), Mod+Shift+C (Code),
-  // and Alt+Left / Cmd+Left in Code mode to return to Code Understanding after jumping from a flow box.
+  // Keyboard shortcuts: Mod+Shift+U (Overview / Understand), Mod+Shift+C (active file tab)
   window.addEventListener('keydown', (e) => {
     const isEditable = (el) => {
       if (!el) return false;
@@ -107,14 +92,6 @@ export function initModes() {
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
     };
     if (isEditable(document.activeElement) || isEditable(e.target)) return;
-    if (currentMode === 'code' && lastJumpContext &&
-        (e.altKey || e.metaKey) && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      lastJumpContext = null;
-      setMode('understanding');
-      return;
-    }
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.shiftKey && (e.key === 'U' || e.key === 'u')) {
       e.preventDefault();

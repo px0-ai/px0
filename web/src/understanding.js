@@ -6,6 +6,8 @@ import { $, esc, api, apiPost, apiPostJson } from './state.js';
 import { thrMd } from './thread.js';
 import { onStream, watchThread, setStreamTopic } from './stream.js';
 import { showToast, copyToClipboard } from './ui.js';
+import { openSettings } from './settings.js';
+import { triggerRefresh } from './gitstream.js';
 import { registerAgentPicker } from './agent.js';
 import { FlowGraphView, extractFlowGraph, extractWalkthrough } from './flowgraph.js';
 
@@ -57,14 +59,22 @@ export function initCodeUnderstanding() {
     };
   }
 
-  const newBtn = $('#cu-new-thread');
-  if (newBtn) {
-    newBtn.onclick = () => showAskPrompt({ focus: true });
-  }
-
   const startWtBtn = $('#cu-start-walkthrough');
   if (startWtBtn) {
     startWtBtn.onclick = () => startChangeWalkthrough();
+  }
+
+  const blindCommitBtn = $('#cu-blind-commit');
+  if (blindCommitBtn) {
+    blindCommitBtn.onclick = () => runBlindCommit(blindCommitBtn);
+  }
+
+  const instrLink = $('#cu-commit-instructions');
+  if (instrLink) {
+    instrLink.onclick = (e) => {
+      e.preventDefault();
+      openSettings('ui', 'Git & Diff', 'git.commitMessageInstruction');
+    };
   }
 
   $('#cu-peek-mode')?.addEventListener('click', (e) => {
@@ -295,6 +305,7 @@ async function refreshThreadList() {
 }
 
 async function loadSuggestions() {
+  const repoNameEl = $('#cu-ov-repo-name');
   const sumEl = $('#cu-repo-summary');
   const changesSec = $('#cu-ov-changes');
   const changedList = $('#cu-ov-changed-list');
@@ -315,11 +326,18 @@ async function loadSuggestions() {
     const changed = Array.isArray(chgData?.changed) ? chgData.changed : [];
     const hasChanges = !!(chgData?.hasChanges || changed.length > 0);
 
-    if (sumEl && data.summary) {
-      sumEl.textContent = data.summary;
+    if (repoNameEl) {
+      repoNameEl.textContent = data.repoName || 'Overview';
+    }
+    if (sumEl) {
+      const topLangs = (data.languages || []).slice(0, 2).map(l => l.language).join(' & ');
+      const chgSuffix = hasChanges
+        ? ` · ${changed.length} file${changed.length === 1 ? '' : 's'} modified`
+        : ' · working tree clean';
+      sumEl.textContent = `${data.totalFiles || 0} files${topLangs ? ` in ${topLangs}` : ''}${chgSuffix}`;
     }
 
-    // 1. Active Changes section (instant file + symbol diff map + explicit Generate Walkthrough button)
+    // 1. Active Changes: scannable, human-readable list (1 clean row per file)
     if (changesSec) {
       changesSec.hidden = !hasChanges;
       if (hasChanges) {
@@ -327,38 +345,44 @@ async function loadSuggestions() {
         const totalDel = changed.reduce((acc, c) => acc + (c.deletions || 0), 0);
         if (wtKicker) {
           wtKicker.textContent = chgData.prMode
-            ? `PULL REQUEST · ${changed.length} FILES · +${totalAdd} / -${totalDel}`
-            : `LOCAL CHANGES · ${changed.length} FILE${changed.length === 1 ? '' : 'S'} · +${totalAdd} / -${totalDel}`;
+            ? `Pull request · ${changed.length} files · +${totalAdd} / -${totalDel}`
+            : `${changed.length} file${changed.length === 1 ? '' : 's'} changed · +${totalAdd} / -${totalDel}`;
         }
         if (wtTitle) {
-          wtTitle.textContent = chgData.prMode ? 'Pull Request Changes' : 'Active Local Changes';
+          wtTitle.textContent = chgData.prMode ? 'Pull request changes' : 'Uncommitted changes';
         }
         if (changedList) {
-          changedList.innerHTML = changed.slice(0, 18).map((c, idx) => {
+          const describeChange = (c) => {
+            const syms = (c.symbols || []).filter(s => s.kind !== 'selector' && !String(s.name || '').startsWith('#')).slice(0, 3);
+            if (syms.length) {
+              const verb = syms.every(s => s.action === 'added') ? 'Added' : syms.every(s => s.action === 'deleted') ? 'Removed' : 'Updated';
+              return `${verb} ${syms.map(s => s.name).join(', ')}`;
+            }
+            const low = (c.path || '').toLowerCase();
+            if (low.endsWith('.css')) return 'Updated styles and layout rules';
+            if (low.endsWith('.html')) return 'Updated page layout and controls';
+            if (low.endsWith('.md')) return 'Updated documentation';
+            return c.status === 'A' ? 'New file' : c.status === 'D' ? 'Deleted file' : 'Modified implementation';
+          };
+          changedList.innerHTML = changed.slice(0, 20).map((c, idx) => {
             const st = (c.status || 'M').toUpperCase();
-            const syms = Array.isArray(c.symbols) ? c.symbols.slice(0, 4) : [];
-            const symHtml = syms.length
-              ? `<div class="cu-ov-syms">${syms.map(s => `<span class="cu-ov-sym is-${esc(s.action || 'modified')}" data-sym-line="${s.line || 1}" title="${esc(s.action || '')} ${esc(s.name)}">${esc(s.name)}</span>`).join('')}</div>`
-              : (c.summary ? `<div class="cu-ov-file-sum">${esc(c.summary)}</div>` : '');
+            const desc = describeChange(c);
             return `
-              <div class="cu-ov-chg-row" data-chg-idx="${idx}" role="button" tabindex="0">
-                <div class="cu-ov-chg-top">
-                  <span class="cu-ov-st is-${esc(st)}">${esc(st)}</span>
-                  <span class="cu-ov-path">${esc(c.path)}</span>
-                  <span class="cu-ov-stat"><span class="is-add">+${c.additions || 0}</span> <span class="is-del">-${c.deletions || 0}</span></span>
-                </div>
-                ${symHtml}
+              <div class="cu-ov-chg-line" data-chg-idx="${idx}" role="button" tabindex="0">
+                <span class="cu-ov-st is-${esc(st)}">${esc(st)}</span>
+                <span class="cu-ov-path">${esc(c.path)}</span>
+                <span class="cu-ov-chg-desc">${esc(desc)}</span>
+                <span class="cu-ov-stat"><span class="is-add">+${c.additions || 0}</span> <span class="is-del">-${c.deletions || 0}</span></span>
               </div>
             `;
           }).join('');
-          changedList.querySelectorAll('.cu-ov-chg-row').forEach(row => {
-            row.onclick = (e) => {
+          changedList.querySelectorAll('.cu-ov-chg-line').forEach(row => {
+            row.onclick = () => {
               const c = changed[parseInt(row.dataset.chgIdx, 10)];
               if (!c) return;
-              changedList.querySelectorAll('.cu-ov-chg-row.is-active').forEach(r => r.classList.remove('is-active'));
+              changedList.querySelectorAll('.cu-ov-chg-line.is-active').forEach(r => r.classList.remove('is-active'));
               row.classList.add('is-active');
-              const symEl = e.target.closest('[data-sym-line]');
-              const ln = symEl ? (parseInt(symEl.dataset.symLine, 10) || 1) : (c.symbols?.[0]?.line || 1);
+              const ln = c.symbols?.[0]?.line || 1;
               openCodePeek({
                 id: `ov-chg:${c.path}`,
                 file: c.path,
@@ -366,7 +390,7 @@ async function loadSuggestions() {
                 endLine: ln + 24,
                 change: c.status === 'A' ? 'added' : c.status === 'D' ? 'removed' : 'modified',
                 title: c.path,
-                note: c.summary || '',
+                note: describeChange(c),
                 preferDiff: true,
               }, { mode: 'diff' });
             };
@@ -377,27 +401,26 @@ async function loadSuggestions() {
 
     // 2. Language pills
     if (langsEl) {
-      const langs = Array.isArray(data.languages) ? data.languages.slice(0, 5) : [];
+      const langs = Array.isArray(data.languages) ? data.languages.slice(0, 4) : [];
       langsEl.innerHTML = langs.map(l => `<span class="cu-ov-lang">${esc(l.language)} <b>${l.percent}%</b></span>`).join('');
     }
 
-    // 3. Entrypoints cards (click -> Code Peek, hover action -> Trace Flow)
+    // 3. Key Entrypoints (strictly real code entrypoints—filter out README/manifests)
     if (epEl) {
-      const eps = Array.isArray(data.entrypoints) ? data.entrypoints.slice(0, 6) : [];
-      epEl.innerHTML = eps.map((ep, idx) => {
-        const syms = Array.isArray(ep.symbols) ? ep.symbols.slice(0, 3) : [];
-        return `
-          <div class="cu-ov-card" data-ep-idx="${idx}" role="button" tabindex="0">
-            <div class="cu-ov-card-head">
-              <span class="cu-ov-card-path">${esc(ep.path)}</span>
-              <button type="button" class="cu-ov-trace-mini" data-ep-trace="${idx}" title="Trace execution flow from ${esc(ep.path)}">Trace →</button>
-            </div>
+      const skipEp = new Set(['readme.md', 'go.mod', 'package.json', 'cargo.toml', 'pyproject.toml', 'makefile', 'dockerfile']);
+      const eps = (Array.isArray(data.entrypoints) ? data.entrypoints : [])
+        .filter(ep => !skipEp.has((ep.path || '').split('/').pop().toLowerCase()))
+        .slice(0, 5);
+      epEl.innerHTML = eps.map((ep, idx) => `
+        <div class="cu-ov-row-card" data-ep-idx="${idx}" role="button" tabindex="0">
+          <div class="cu-ov-row-main">
+            <div class="cu-ov-card-path">${esc(ep.path)}</div>
             <div class="cu-ov-card-role">${esc(ep.role || 'Entrypoint')}</div>
-            ${syms.length ? `<div class="cu-ov-syms">${syms.map(s => `<span class="cu-ov-sym">${esc(s)}</span>`).join('')}</div>` : ''}
           </div>
-        `;
-      }).join('');
-      epEl.querySelectorAll('.cu-ov-card').forEach(card => {
+          <button type="button" class="cu-ov-trace-mini" data-ep-trace="${idx}" title="Trace execution flow from ${esc(ep.path)}">Trace</button>
+        </div>
+      `).join('');
+      epEl.querySelectorAll('.cu-ov-row-card').forEach(card => {
         card.onclick = (e) => {
           const traceBtn = e.target.closest('[data-ep-trace]');
           const ep = eps[parseInt(card.dataset.epIdx, 10)];
@@ -412,44 +435,106 @@ async function loadSuggestions() {
       });
     }
 
-    // 4. Subsystems & Modules cards
+    // 4. Core Subsystems (filter out non-code noise like .github, docs, dist, scripts)
     if (modEl) {
-      const mods = (Array.isArray(data.modules) ? data.modules : []).slice(0, 9);
+      const skipMod = new Set(['.github', 'docs', 'dist', 'scripts']);
+      const mods = (Array.isArray(data.modules) ? data.modules : [])
+        .filter(m => !skipMod.has((m.name || '').toLowerCase()) && !String(m.name || '').startsWith('.'))
+        .slice(0, 6);
       modEl.innerHTML = mods.map((m, idx) => {
+        const label = m.name === '(root)' ? 'Core Server & CLI' : m.name;
         const touched = m.touched > 0 ? `<span class="cu-ov-touched">${m.touched} changed</span>` : '';
-        const files = (m.files || []).slice(0, 3);
         return `
-          <div class="cu-ov-card" data-mod-idx="${idx}">
-            <div class="cu-ov-card-head">
-              <span class="cu-ov-card-path">${esc(m.name)}</span>
-              ${touched}
-              <button type="button" class="cu-ov-trace-mini" data-mod-trace="${idx}" title="Trace ${esc(m.name)} subsystem">Trace →</button>
+          <div class="cu-ov-row-card" data-mod-idx="${idx}" role="button" tabindex="0">
+            <div class="cu-ov-row-main">
+              <div class="cu-ov-row-title-line">
+                <span class="cu-ov-card-path">${esc(label)}</span>
+                ${touched}
+              </div>
+              <div class="cu-ov-card-role">${esc(m.role || '')} · ${m.fileCount} files</div>
             </div>
-            <div class="cu-ov-card-role">${esc(m.role || '')} · ${m.fileCount} ${m.fileCount === 1 ? 'file' : 'files'}${m.primaryLang ? ` · ${esc(m.primaryLang)}` : ''}</div>
-            ${files.length ? `<div class="cu-ov-mod-files">${files.map(f => `<button type="button" class="cu-wt-file-pill" data-mod-file="${esc(f.path)}">${esc(f.path.split('/').pop())}</button>`).join('')}</div>` : ''}
+            <button type="button" class="cu-ov-trace-mini" data-mod-trace="${idx}" title="Trace ${esc(label)}">Trace</button>
           </div>
         `;
       }).join('');
-      modEl.querySelectorAll('[data-mod-trace]').forEach(btn => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          const m = mods[parseInt(btn.dataset.modTrace, 10)];
+      modEl.querySelectorAll('.cu-ov-row-card').forEach(card => {
+        card.onclick = (e) => {
+          const m = mods[parseInt(card.dataset.modIdx, 10)];
           if (!m) return;
-          startUnderstandingQuestion(`Explain how the ${m.name} subsystem works end-to-end and how data moves through it.`, m.files?.[0]?.path ? { path: m.files[0].path } : null);
-        };
-      });
-      modEl.querySelectorAll('[data-mod-file]').forEach(btn => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          const p = btn.dataset.modFile;
-          if (!p) return;
-          openCodePeek({ id: `ov-f:${p}`, file: p, startLine: 1, endLine: 45, title: p }, { mode: 'source' });
+          if (e.target.closest('[data-mod-trace]')) {
+            e.stopPropagation();
+            startUnderstandingQuestion(`Explain how ${m.name === '(root)' ? 'the core server and CLI' : m.name} works end-to-end and how data moves through it.`, m.files?.[0]?.path ? { path: m.files[0].path } : null);
+            return;
+          }
+          const firstFile = m.files?.[0]?.path;
+          if (firstFile) openCodePeek({ id: `ov-f:${firstFile}`, file: firstFile, startLine: 1, endLine: 45, title: firstFile }, { mode: 'source' });
         };
       });
     }
   } catch {
     // Best-effort
   }
+}
+
+async function runBlindCommit(btn) {
+  if (!btn || btn.disabled) return;
+  const reset = () => {
+    btn.disabled = false;
+    btn.textContent = 'Blind Commit';
+  };
+  btn.disabled = true;
+  btn.textContent = 'Staging…';
+
+  try {
+    await apiPostJson('/api/git/stage', { path: '.' });
+  } catch (e) {
+    reset();
+    showToast('!', 'Could not stage changes: ' + (e.message || ''));
+    return;
+  }
+
+  btn.textContent = 'Writing message…';
+  let job;
+  try {
+    job = await apiPostJson('/api/git/commit-message', {});
+  } catch (e) {
+    reset();
+    showToast('!', 'Could not write commit message: ' + (e.message || ''));
+    return;
+  }
+
+  const poll = async () => {
+    try {
+      const j = await api('/api/agent/job', { id: job.id });
+      if (j.running) {
+        const sec = Math.round((j.ms || 0) / 1000);
+        btn.textContent = sec >= 2 ? `Writing (${sec}s)…` : 'Writing message…';
+        setTimeout(poll, 500);
+        return;
+      }
+      if (j.error) {
+        reset();
+        showToast('!', j.error);
+        return;
+      }
+      const msg = String(j.stdout || j.log || '').trim().replace(/^```[^\n]*\n?|\n?```$/g, '').trim();
+      if (!msg) {
+        reset();
+        showToast('!', 'Agent returned an empty commit message');
+        return;
+      }
+      btn.textContent = 'Committing…';
+      await apiPostJson('/api/git/commit', { message: msg });
+      reset();
+      showToast('✓', 'Committed: ' + msg.split('\n')[0].slice(0, 60));
+      triggerRefresh();
+      loadSuggestions();
+    } catch (e) {
+      reset();
+      showToast('!', 'Commit failed: ' + (e.message || ''));
+    }
+  };
+  poll();
 }
 
 export async function startChangeWalkthrough() {
@@ -813,6 +898,11 @@ async function verifyActiveFlow(graph) {
   }
 }
 
+export function showOverview() {
+  showAskPrompt({ focus: false });
+  loadSuggestions();
+}
+
 function showAskPrompt({ focus = false } = {}) {
   disconnectUnderstandingStream();
   closeCodePeek();
@@ -834,8 +924,6 @@ function showAskPrompt({ focus = false } = {}) {
   if (toolbarEl) toolbarEl.hidden = true;
   if (proseEl) proseEl.hidden = true;
 
-  $('#cu-new-thread')?.classList.add('active');
-  setHeaderTitle('Overview', 'Architecture & active changes');
   setStatusBadge('', '');
   const cancelBtn = $('#cu-cancel-run');
   if (cancelBtn) cancelBtn.hidden = true;
@@ -1126,7 +1214,6 @@ function renderThreadRail() {
   const list = $('#cu-thread-list');
   if (!list) return;
   const items = cuThreads;
-  $('#cu-new-thread')?.classList.toggle('active', !cuActive);
 
   if (items.length === 0) {
     list.innerHTML = '<div class="cu-rail-empty">Saved walkthroughs and traced flows appear here.</div>';

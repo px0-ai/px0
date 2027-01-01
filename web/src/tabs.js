@@ -16,6 +16,7 @@ import { syncPreview, previewing, previewLine } from './markdown.js';
 import { syncDiffView, layoutPref, diffScrollTop, setDiffMode, setSourceJumpHandler, setCommitStepHandler, scrollDiffToLine } from './diff.js';
 import { syncImageView } from './imageview.js';
 import { syncEditUI, editTextarea, updateGutter, centerEditLine } from './editview.js';
+import { getMode, setMode } from './modes.js';
 
 // Recently closed files, newest last, for Alt+Shift+T.
 const closedTabs = [];
@@ -177,6 +178,9 @@ export async function openFile(path, opts = {}) {
   }
   if (prev && prev !== S.tabs[idx]) prev.scrollTop = vp.scrollTop;
   if (prev !== S.tabs[idx]) { clearSelectAll(); clearFind(); }
+  if (getMode() === 'understanding') {
+    setMode('code');
+  }
   S.active = idx;
   const d = S.tabs[idx];
   if (d) {
@@ -206,7 +210,8 @@ export async function openFile(path, opts = {}) {
     document.body.classList.remove('editing-file');
   }
 
-  $('#empty').hidden = true;
+  const emptyEl = $('#empty');
+  if (emptyEl) emptyEl.hidden = true;
   syncImageView();
   syncPreview();
   syncDiffView();
@@ -501,7 +506,8 @@ function closeTabs(indices) {
     syncDiffView();
     syncEditUI();
     rowsEl.innerHTML = ''; sizer.style.height = '0px';
-    $('#empty').hidden = false; drawCrumbs();
+    drawCrumbs();
+    setMode('understanding', { resetToOverview: true });
     drawTabs(); updateStatus();
     for (const event of closedEvents) emit('tab:closed', event);
     emit('tabs:cleared');
@@ -549,8 +555,14 @@ async function stepCommitFile(from, file) {
 }
 
 export function drawTabs() {
-  $('#tabs').innerHTML = S.tabs.map((t, i) =>
-    '<div class="tab' + (i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
+  const inOverview = getMode() === 'understanding';
+  const rootName = (S.meta?.root || '').split(/[\\/]/).filter(Boolean).pop() || 'Workspace';
+  const overviewTab =
+    '<div class="tab tab-overview' + (inOverview ? ' active' : '') + '" data-tab-overview="1" title="' + esc(rootName) + ' — Changes, Architecture & Flows ({Mod+Shift+U})">' +
+    '<svg class="tab-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>' +
+    '<span class="tn">' + esc(rootName) + '</span></div>';
+  const fileTabs = S.tabs.map((t, i) =>
+    '<div class="tab' + (!inOverview && i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
     '" title="' + esc(t.path) + (t.diffRef ? ' — in commit ' + esc(t.diffRef.slice(0, 7)) : '') + '">' +
     (t.isImage ? '<svg class="tab-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="5.5" cy="5.5" r="1.5"/><path d="M14 10l-3.5-3.5L3 14"/></svg>' : '') +
     '<span class="tn">' + esc(t.name) + '</span>' +
@@ -558,12 +570,19 @@ export function drawTabs() {
     (t.diffRef ? '<span class="tab-ref">@' + esc(t.diffRef.slice(0, 7)) + '</span>' : '') +
     (t.dirty ? '<span class="tab-dirty-dot" title="Unsaved changes">●</span>' : '') +
     '<span class="x" data-close="' + i + '" title="' + withKeys('Close tab ({Alt+W})') + '"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6"/></svg></span></div>').join('');
+  $('#tabs').innerHTML = overviewTab + fileTabs;
   const act = $('#tabs .tab.active');
   if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 export function switchTab(i) {
-  if (i === S.active || !S.tabs[i]) return;
+  if (!S.tabs[i]) return;
+  const wasOverview = getMode() === 'understanding';
+  if (wasOverview) {
+    setMode('code');
+  } else if (i === S.active) {
+    return;
+  }
   clearLink();
   const prev = doc_();
   if (prev) {
@@ -633,18 +652,23 @@ export function initTabs() {
   });
   $('#tabs').addEventListener('click', e => {
     closeTabMenu();
+    if (e.target.closest('[data-tab-overview]')) {
+      setMode('understanding', { resetToOverview: true });
+      drawTabs();
+      return;
+    }
     const x = e.target.closest('[data-close]');
     if (x) { closeTab(+x.dataset.close); return; }
     const t = e.target.closest('.tab');
-    if (t) switchTab(+t.dataset.i);
+    if (t && t.dataset.i !== undefined) switchTab(+t.dataset.i);
   });
   $('#tabs').addEventListener('auxclick', e => {
     const t = e.target.closest('.tab');
-    if (t && e.button === 1) { e.preventDefault(); closeTab(+t.dataset.i); }
+    if (t && t.dataset.i !== undefined && e.button === 1) { e.preventDefault(); closeTab(+t.dataset.i); }
   });
   $('#tabs').addEventListener('contextmenu', e => {
     const tab = e.target.closest('.tab');
-    if (!tab) { closeTabMenu(); return; }
+    if (!tab || tab.dataset.i === undefined) { closeTabMenu(); return; }
     e.preventDefault();
     openTabMenu(+tab.dataset.i, e.clientX, e.clientY);
   });
