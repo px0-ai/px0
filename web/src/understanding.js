@@ -23,6 +23,7 @@ let cuVerifyMap = {};        // nodeId -> { verified, totalLines, hash, reason }
 let cuPeekNode = null;       // currently peeked flow node or walkthrough hunk
 let cuPeekMode = 'source';   // 'diff' | 'source'
 let cuOverviewLoaded = false;
+let cuTraceExamples = [];         // clickable example flows derived from repo overview
 let cuReviewedThemes = new Set(); // theme IDs checked off in active walkthrough
 
 let cuHooks = {
@@ -97,6 +98,7 @@ export function initCodeUnderstanding() {
   const askSend = $('#cu-ask-send');
   if (askInput && askSend) {
     askSend.onclick = () => submitAsk();
+    askInput.addEventListener('input', () => clearTraceNudge());
     askInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
@@ -439,6 +441,11 @@ async function loadSuggestions() {
       const eps = (Array.isArray(data.entrypoints) ? data.entrypoints : [])
         .filter(ep => !skipEp.has((ep.path || '').split('/').pop().toLowerCase()))
         .slice(0, 5);
+      cuTraceExamples = eps.slice(0, 3).map(ep => ({
+        label: `How ${ep.path.split('/').pop()} works`,
+        question: `Trace how ${ep.path} (${ep.role || 'entrypoint'}) works end-to-end from entry to exit.`,
+        path: ep.path,
+      }));
       epEl.innerHTML = eps.map((ep, idx) => `
         <div class="cu-ov-row-card" data-ep-idx="${idx}" role="button" tabindex="0">
           <div class="cu-ov-row-main">
@@ -995,11 +1002,48 @@ function showAskPrompt({ focus = false } = {}) {
   }
 }
 
+function clearTraceNudge() {
+  const nudge = $('#cu-trace-nudge');
+  const bar = $('#cu-trace-bar');
+  if (nudge) nudge.hidden = true;
+  if (bar) bar.classList.remove('is-error');
+}
+
+function showTraceNudge() {
+  const nudge = $('#cu-trace-nudge');
+  const bar = $('#cu-trace-bar');
+  const exEl = $('#cu-trace-examples');
+  const input = $('#cu-ask-input');
+  if (bar) bar.classList.add('is-error');
+  if (nudge) nudge.hidden = false;
+  if (exEl) {
+    const items = cuTraceExamples.length ? cuTraceExamples : [
+      { label: 'App startup flow', question: 'Trace how the application boots and initializes end-to-end.' },
+      { label: 'Request lifecycle', question: 'Trace how an incoming request is routed, handled, and returned.' },
+      { label: 'State & data flow', question: 'Trace how state updates propagate from backend to UI.' },
+    ];
+    exEl.innerHTML = items.map((ex, i) => `<button type="button" class="cu-trace-ex-btn" data-ex-idx="${i}">${esc(ex.label)}</button>`).join('');
+    exEl.querySelectorAll('[data-ex-idx]').forEach(btn => {
+      btn.onclick = () => {
+        const ex = items[parseInt(btn.dataset.exIdx, 10)];
+        if (!ex) return;
+        clearTraceNudge();
+        startUnderstandingQuestion(ex.question, ex.path ? { path: ex.path } : null);
+      };
+    });
+  }
+  if (input) input.focus();
+}
+
 async function submitAsk() {
   const input = $('#cu-ask-input');
   if (!input) return;
   const q = input.value.trim();
-  if (!q) return;
+  if (!q) {
+    showTraceNudge();
+    return;
+  }
+  clearTraceNudge();
   input.value = '';
   await startUnderstandingQuestion(q, null);
 }

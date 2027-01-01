@@ -6788,3 +6788,41 @@ body.in-understanding-mode .understanding-view {
 :root:not([data-scheme="light"]) .tab-px0-logo.logo-light {
   display: none;
 }
+
+/* Empty Trace validation nudge & clickable examples */
+.cu-trace-bar.is-error {
+  border-color: var(--err);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--err) 18%, transparent);
+}
+.cu-trace-nudge {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -12px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--err) 40%, var(--bd));
+  background: color-mix(in srgb, var(--err) 8%, var(--bg2));
+}
+.cu-trace-nudge-msg {
+  font: 500 12px/1.3 var(--ui);
+  color: var(--err);
+}
+.cu-trace-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cu-trace-ex-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--bd-strong);
+  background: var(--bg3);
+  color: var(--fg);
+  font: 500 11.5px/1.3 var(--ui);
+}
+.cu-trace-ex-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}

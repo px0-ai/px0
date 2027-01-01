@@ -364,10 +364,14 @@
                     <div id="cu-ov-langs" class="cu-ov-langs"></div>
                   </div>
 
-                  <div class="cu-trace-bar">
+                  <div class="cu-trace-bar" id="cu-trace-bar">
                     <svg class="cu-trace-bar-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
                     <input id="cu-ask-input" class="cu-trace-bar-input" type="text" placeholder="Trace any flow in this codebase (e.g. how a PR review submits to GitHub)…" autocomplete="off">
                     <button type="button" id="cu-ask-send" class="cu-btn-primary cu-trace-bar-btn">Trace</button>
+                  </div>
+                  <div id="cu-trace-nudge" class="cu-trace-nudge" role="alert" hidden>
+                    <div class="cu-trace-nudge-msg">Enter what you want to trace, or pick an example:</div>
+                    <div id="cu-trace-examples" class="cu-trace-examples"></div>
                   </div>
 
                   <!-- Active Changes (human-scannable list + explicit Walkthrough CTA) -->
