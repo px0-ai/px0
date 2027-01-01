@@ -15,7 +15,7 @@
 <!-- Every web/themes/*.css joined by the server. See docs/internals/styling-and-themes.md. -->
 <link rel="stylesheet" href="static/themes.css">
 </head>
-<body class="right-hidden threads-hidden">
+<body class="right-hidden threads-hidden in-understanding-mode">
 <div id="app">
   <!-- Single Unified Top Bar: Sidebar toggle + Tabs (Overview + Files) + PR strip + Context actions -->
   <header id="main-top-bar" class="main-top-bar">
@@ -52,7 +52,7 @@
     <div class="main-top-bar-spacer"></div>
 
     <!-- Understand-tab controls (shown only when Overview / Walkthrough / Flow is active) -->
-    <div id="cu-top-controls" class="cu-top-controls" hidden>
+    <div id="cu-top-controls" class="cu-top-controls">
       <span id="cu-status-badge" class="cu-status-badge" hidden></span>
       <button type="button" id="cu-cancel-run" class="cu-header-btn" hidden title="Cancel active trace">Cancel</button>
       <div class="cu-header-agent" id="cu-ask-form">
@@ -62,7 +62,7 @@
     </div>
 
     <!-- View-mode switches: Diff, Markdown preview, Edit controls, Sidebar toggle -->
-    <div id="view-switches">
+    <div id="view-switches" hidden>
       <!-- Markdown tabs only: switch between the rendered file and its source -->
       <div id="md-switch" class="view-switch" role="group" aria-label="Preview or source" hidden>
         <button data-md="preview" title="Rendered view ({Alt+M})">Preview</button>
@@ -241,7 +241,7 @@
   <!-- SECTION: Main Editor Area -->
   <main id="main">
     <!-- Virtualized Code Editor Viewport -->
-    <div id="editor">
+    <div id="editor" hidden>
       <!-- #viewport handles scrolling; #sizer sets full document scroll height; #rows renders only visible DOM rows -->
       <div id="viewport">
         <div id="sizer"><div id="rows"></div><div id="caret" hidden></div></div>
@@ -337,7 +337,7 @@
     </div>
 
     <!-- Understand Workspace: Instant Architecture & Changes Overview + Deep-Dive Walkthroughs & Flows -->
-    <div id="understanding-view" class="understanding-view" hidden>
+    <div id="understanding-view" class="understanding-view">
       <div id="cu-workspace" class="cu-workspace">
         <aside id="cu-thread-rail" class="cu-thread-rail">
           <div class="cu-rail-sec">

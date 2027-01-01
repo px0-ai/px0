@@ -12,7 +12,7 @@ import {
   queueUnderstandingTarget,
 } from './understanding.js';
 
-let currentMode = 'code'; // 'code' | 'understanding'
+let currentMode = 'understanding'; // 'code' | 'understanding'
 
 export function getMode() {
   return currentMode;

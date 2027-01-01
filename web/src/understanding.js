@@ -458,7 +458,7 @@ async function loadSuggestions() {
             startUnderstandingQuestion(`Trace how ${ep.path} (${ep.role}) works end-to-end from entry to exit.`, { path: ep.path });
             return;
           }
-          openCodePeek({ id: `ov-ep:${ep.path}`, file: ep.path, startLine: 1, endLine: 45, title: ep.path }, { mode: 'source' });
+          openCodePeek({ id: `ov-ep:${ep.path}`, file: ep.path, startLine: 0, endLine: 0, title: ep.path }, { mode: 'source' });
         };
       });
     }
@@ -495,7 +495,7 @@ async function loadSuggestions() {
             return;
           }
           const firstFile = m.files?.[0]?.path;
-          if (firstFile) openCodePeek({ id: `ov-f:${firstFile}`, file: firstFile, startLine: 1, endLine: 45, title: firstFile }, { mode: 'source' });
+          if (firstFile) openCodePeek({ id: `ov-f:${firstFile}`, file: firstFile, startLine: 0, endLine: 0, title: firstFile }, { mode: 'source' });
         };
       });
     }
@@ -749,9 +749,12 @@ async function openCodePeek(node, { mode = '' } = {}) {
     }
   }
 
-  const pad = 8;
-  const fetchStart = Math.max(1, targetStart - pad);
-  const fetchCount = Math.min(140, (targetEnd + pad) - fetchStart + 1);
+  const hasRange = node.startLine > 0;
+  const srcStart = hasRange ? node.startLine : 1;
+  const srcEnd = hasRange ? Math.max(srcStart, node.endLine || srcStart + 18) : 120;
+  const pad = hasRange ? 8 : 0;
+  const fetchStart = Math.max(1, srcStart - pad);
+  const fetchCount = Math.min(140, (srcEnd + pad) - fetchStart + 1);
 
   try {
     const res = await api('/api/file', { path: node.file, start: fetchStart - 1, count: fetchCount });
@@ -764,7 +767,7 @@ async function openCodePeek(node, { mode = '' } = {}) {
     }
     body.innerHTML = `<div class="cu-peek-code">${lines.map((html, idx) => {
       const ln = baseLine + idx;
-      const active = node.startLine > 0 && ln >= targetStart && ln <= targetEnd;
+      const active = hasRange && ln >= srcStart && ln <= srcEnd;
       return `<div class="cu-peek-line${active ? ' is-hl' : ''}" data-ln="${ln}"><span class="cu-peek-ln">${ln}</span><span class="cu-peek-src diff-code">${html || '&nbsp;'}</span></div>`;
     }).join('')}</div>`;
     const firstHl = body.querySelector('.cu-peek-line.is-hl');
@@ -914,7 +917,7 @@ function renderWalkthrough(wt) {
     btn.onclick = () => {
       const f = btn.dataset.wtFile;
       if (!f) return;
-      openCodePeek({ id: `f:${f}`, file: f, startLine: 1, endLine: 40, title: f, preferDiff: true }, { mode: 'diff' });
+      openCodePeek({ id: `f:${f}`, file: f, startLine: 0, endLine: 0, title: f, preferDiff: true }, { mode: 'diff' });
     };
   });
 
