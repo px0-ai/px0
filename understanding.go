@@ -236,6 +236,7 @@ type CodeUnderstandingResponse struct {
 	RepoName    string                    `json:"repoName"`
 	PRMode      bool                      `json:"prMode"`
 	HasChanges  bool                      `json:"hasChanges"`
+	IsUnpushed  bool                      `json:"isUnpushed,omitempty"`
 	HeadSHA     string                    `json:"headSha,omitempty"`
 	Summary     string                    `json:"summary"`
 	TotalFiles  int                       `json:"totalFiles"`
@@ -897,6 +898,7 @@ func (s *Server) handleCodeUnderstanding(w http.ResponseWriter, r *http.Request)
 		RepoName:    repoName,
 		PRMode:      isPR,
 		HasChanges:  hasChanges,
+		IsUnpushed:  isUnpushed,
 		HeadSHA:     gitHeadSHA(root),
 		Summary:     summary,
 		TotalFiles:  totalAnalyzed,

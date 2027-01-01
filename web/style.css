@@ -3895,7 +3895,19 @@ body.in-understanding-mode #editor,
 body.in-understanding-mode #pr-bar,
 body.in-understanding-mode #md-switch,
 body.in-understanding-mode #diff-switch,
-body.in-understanding-mode #edit-switch {
+body.in-understanding-mode #edit-switch,
+body.in-understanding-mode #footer-actions [data-action="find"],
+body.in-understanding-mode #footer-actions [data-action="goto"],
+body.in-understanding-mode #footer-actions [data-action="md-preview"],
+body.in-understanding-mode #footer-actions [data-action="wrap"],
+body.in-understanding-mode #footer-actions [data-action="vim-help"],
+body.in-understanding-mode #st-vim,
+body.in-understanding-mode #st-size,
+body.in-understanding-mode #st-pos,
+body.in-understanding-mode #st-lsp,
+body.in-understanding-mode #sel-stats,
+body.in-understanding-mode #st-lspmem-wrap,
+body.in-understanding-mode #status .status-sep {
   display: none !important;
 }
 .tab.tab-overview {

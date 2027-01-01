@@ -214,6 +214,12 @@ export function initCodeUnderstanding() {
     paint();
   });
 
+  onStream('git:status', () => {
+    if (!cuActive && document.body.classList.contains('in-understanding-mode')) {
+      loadSuggestions();
+    }
+  });
+
   setStreamTopic('threads', true);
 }
 
@@ -326,30 +332,52 @@ async function loadSuggestions() {
     const changed = Array.isArray(chgData?.changed) ? chgData.changed : [];
     const hasChanges = !!(chgData?.hasChanges || changed.length > 0);
 
+    const isUnpushed = !!chgData?.isUnpushed;
+    const isPR = !!chgData?.prMode;
+    const hasUncommitted = hasChanges && !isUnpushed && !isPR;
+
     if (repoNameEl) {
       repoNameEl.textContent = data.repoName || 'Overview';
     }
     if (sumEl) {
       const topLangs = (data.languages || []).slice(0, 2).map(l => l.language).join(' & ');
-      const chgSuffix = hasChanges
+      const chgSuffix = hasUncommitted
         ? ` · ${changed.length} file${changed.length === 1 ? '' : 's'} modified`
-        : ' · working tree clean';
+        : isUnpushed
+          ? ` · ${changed.length} file${changed.length === 1 ? '' : 's'} in unpushed commits`
+          : isPR
+            ? ` · ${changed.length} file${changed.length === 1 ? '' : 's'} in pull request`
+            : ' · working tree clean';
       sumEl.textContent = `${data.totalFiles || 0} files${topLangs ? ` in ${topLangs}` : ''}${chgSuffix}`;
     }
 
-    // 1. Active Changes: scannable, human-readable list (1 clean row per file)
+    // 1. Active Changes: hidden completely when clean; adapts cleanly for uncommitted vs unpushed vs PR
     if (changesSec) {
       changesSec.hidden = !hasChanges;
+      const blindBtn = $('#cu-blind-commit');
+      const instrLink = $('#cu-commit-instructions');
+      if (blindBtn) blindBtn.hidden = !hasUncommitted;
+      if (instrLink) instrLink.hidden = !hasUncommitted;
+      if (!hasChanges && changedList) {
+        changedList.innerHTML = '';
+        if (cuPeekNode?.id?.startsWith('ov-chg:')) closeCodePeek();
+      }
       if (hasChanges) {
         const totalAdd = changed.reduce((acc, c) => acc + (c.additions || 0), 0);
         const totalDel = changed.reduce((acc, c) => acc + (c.deletions || 0), 0);
         if (wtKicker) {
-          wtKicker.textContent = chgData.prMode
+          wtKicker.textContent = isPR
             ? `Pull request · ${changed.length} files · +${totalAdd} / -${totalDel}`
-            : `${changed.length} file${changed.length === 1 ? '' : 's'} changed · +${totalAdd} / -${totalDel}`;
+            : isUnpushed
+              ? `Unpushed commits · ${changed.length} file${changed.length === 1 ? '' : 's'} · +${totalAdd} / -${totalDel}`
+              : `${changed.length} file${changed.length === 1 ? '' : 's'} changed · +${totalAdd} / -${totalDel}`;
         }
         if (wtTitle) {
-          wtTitle.textContent = chgData.prMode ? 'Pull request changes' : 'Uncommitted changes';
+          wtTitle.textContent = isPR
+            ? 'Pull request changes'
+            : isUnpushed
+              ? 'Unpushed commits'
+              : 'Uncommitted changes';
         }
         if (changedList) {
           const describeChange = (c) => {
@@ -480,7 +508,7 @@ async function runBlindCommit(btn) {
   if (!btn || btn.disabled) return;
   const reset = () => {
     btn.disabled = false;
-    btn.textContent = 'Blind Commit';
+    btn.textContent = 'Blind Commit & Push';
   };
   btn.disabled = true;
   btn.textContent = 'Staging…';
@@ -525,8 +553,16 @@ async function runBlindCommit(btn) {
       }
       btn.textContent = 'Committing…';
       await apiPostJson('/api/git/commit', { message: msg });
-      reset();
-      showToast('✓', 'Committed: ' + msg.split('\n')[0].slice(0, 60));
+      const subject = msg.split('\n')[0].slice(0, 56);
+      btn.textContent = 'Pushing…';
+      try {
+        await apiPostJson('/api/git/push', {});
+        reset();
+        showToast('✓', 'Committed & pushed: ' + subject);
+      } catch (pushErr) {
+        reset();
+        showToast('!', 'Committed, but push failed: ' + (pushErr.message || ''));
+      }
       triggerRefresh();
       loadSuggestions();
     } catch (e) {
