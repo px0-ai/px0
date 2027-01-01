@@ -6,9 +6,9 @@
 
 ---
 
-px0 is a **code understanding workbench** built for the age of AI-authored software. When agents write code faster than humans can read it line by line, the bottleneck is no longer typing—it is building an accurate mental model of how a system works and what a change actually does.
+px0 is a **code understanding workbench** built for the age of AI-authored software. When agents write code faster than humans can read it line by line, the bottleneck is no longer typing: it is building an accurate mental model of how a system works and what a change actually does.
 
-Point `px0` at any repository or pull request to land immediately on an instant overview of architecture, entrypoints, and active changes. Build a themed **Change Walkthrough**, trace any end-to-end **Execution Flow** with server-verified line anchors and inline follow-ups, inspect live **CI checks**, or open zero-latency source and diff tabs whenever you need ground truth—all inside a single static Go binary.
+Point `px0` at any repository or pull request to land immediately on an instant overview of architecture, entrypoints, and active changes. Build a themed **Change Walkthrough**, trace any end-to-end **Execution Flow** with server-verified line anchors and inline follow-ups, inspect live **CI checks**, or open zero-latency source and diff tabs whenever you need ground truth, all inside a single static Go binary.
 
 - < 1 ms cold start
 - ~20–30 MB server daemon RAM (~100–180 MB total with browser tab, vs. VS Code's ~1,440 MB)
@@ -21,12 +21,12 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 
 ### Code Understanding
 - **Instant workspace overview:** Zero-latency landing view (`0 ms`, zero tokens) mapping active local/PR changes with plain-English symbol summaries, real code entrypoints, and core subsystems.
-- **Guided Change Walkthroughs:** Explicitly build a structured walkthrough for long PRs or local diffs—**Change Brief**, **Watch-Outs & Risks**, and **Logical Change Themes** with `Before`/`After` deltas, review progress, and per-theme flow tracing.
+- **Guided Change Walkthroughs:** Explicitly build a structured walkthrough for long PRs or local diffs, with a **Change Brief**, **Watch-Outs & Risks**, and **Logical Change Themes** featuring `Before`/`After` deltas, review progress, and per-theme flow tracing.
 - **Interactive Execution Flows:** Trace any request path, subsystem, or CI failure as a left-to-right diagram with syntax-highlighted pseudocode, server-verified `# L<n>` line anchors, **Hide pseudocode (`P`)**, **Fit to screen**, and multi-turn inline follow-ups stacked right inside each card.
-- **Side-by-Side Diff & Code Peek:** Click any changed file, walkthrough hunk, entrypoint, or flow card to inspect live syntax-highlighted diffs or source right beside your mental model—or open it as a full tab in one click.
+- **Side-by-Side Diff & Code Peek:** Click any changed file, walkthrough hunk, entrypoint, or flow card to inspect live syntax-highlighted diffs or source right beside your mental model, or open it as a full tab in one click.
 
 ### Pull Requests, CI & Git
-- **Live PR strip & CI checks:** Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) from a compact top bar—rendered PR description, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click AI rebase, and merge/squash/rebase.
+- **Live PR strip & CI checks:** Review GitHub, GitLab, Gitea/Forgejo, and Bitbucket Cloud PRs (`px0 <pr-url>`) from a compact top bar with a rendered PR description, live **CI Checks** popover with failure logs and 1-click **Understand** failure tracing, inline draft comments, 1-click AI rebase, and merge/squash/rebase.
 - **Blind Commit & Push:** Stage all local changes, generate a commit message following your configured commit instructions, commit, and push in one click (with click-to-cancel).
 - **Multi-workspace workbench:** Run `px0` with no arguments for a single-port launchpad showing live branch and local-change status per repo, `+ Launch PR URL` child-process launching, and `New tab` support.
 
