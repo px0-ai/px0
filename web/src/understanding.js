@@ -13,6 +13,10 @@ import { FlowGraphView, extractFlowGraph, extractWalkthrough } from './flowgraph
 
 let cuThreads = [];          // saved kind="understanding" thread summaries
 let cuActive = null;         // { id, t, release }
+
+export function isViewingOverview() {
+  return !cuActive;
+}
 let cuFlowView = null;       // FlowGraphView instance
 let cuLastGraphSig = '';     // signature of last rendered flow/walkthrough JSON
 let cuRailCollapsed = false;
@@ -25,6 +29,8 @@ let cuPeekMode = 'source';   // 'diff' | 'source'
 let cuOverviewLoaded = false;
 let cuTraceExamples = [];         // clickable example flows derived from repo overview
 let cuReviewedThemes = new Set(); // theme IDs checked off in active walkthrough
+let cuLastFollowupNodeId = '';    // node ID targeted by the most recent inline card follow-up
+let cuLastFollowupQuestion = '';  // user's follow-up text for that node
 
 let cuHooks = {
   jumpToCode: () => {},
@@ -135,14 +141,17 @@ export function initCodeUnderstanding() {
     cuHooks.jumpToCode(cuPeekNode.file, cuPeekNode.startLine || 1, cuPeekNode.title || 'Understand');
   });
   const compactBtn = $('#cu-toggle-compact');
-  if (compactBtn) {
-    compactBtn.onclick = () => {
-      cuCompact = !cuCompact;
+  const toggleAllPseudocode = () => {
+    cuCompact = !cuCompact;
+    if (compactBtn) {
       compactBtn.classList.toggle('active', cuCompact);
       compactBtn.setAttribute('aria-pressed', String(cuCompact));
-      compactBtn.textContent = cuCompact ? 'Expanded' : 'Compact';
-      cuFlowView?.setCompact(cuCompact);
-    };
+      compactBtn.textContent = cuCompact ? 'Show pseudocode' : 'Hide pseudocode';
+    }
+    cuFlowView?.setCompact(cuCompact);
+  };
+  if (compactBtn) {
+    compactBtn.onclick = toggleAllPseudocode;
   }
 
   // Arrow-key stepping through nodes while viewing a flow
@@ -156,6 +165,7 @@ export function initCodeUnderstanding() {
     else if (e.key === 'ArrowLeft') { e.preventDefault(); cuFlowView.stepSelection('left'); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); cuFlowView.stepSelection('down'); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); cuFlowView.stepSelection('up'); }
+    else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); toggleAllPseudocode(); }
     else if (e.key === 'Escape' && cuPeekNode) { e.preventDefault(); closeCodePeek(); }
   });
 
@@ -630,6 +640,7 @@ export async function startChangeWalkthrough() {
 
   setHeaderTitle('Change Walkthrough', '');
   setStatusBadge('Analyzing diff…', 'loading');
+  cuHooks.onViewChange?.();
 
   try {
     const res = await apiPostJson('/api/understanding/walkthrough', {});
@@ -637,6 +648,7 @@ export async function startChangeWalkthrough() {
     if (!t) throw new Error('No walkthrough thread returned');
     const id = t.id || t.ID;
     cuActive = { id, t, release: watchThread(id) };
+    cuHooks.onViewChange?.();
     await refreshThreadList();
     renderActiveThread(t);
   } catch (err) {
@@ -993,6 +1005,7 @@ function showAskPrompt({ focus = false } = {}) {
   if (proseEl) proseEl.hidden = true;
 
   setStatusBadge('', '');
+  cuHooks.onViewChange?.();
   const cancelBtn = $('#cu-cancel-run');
   if (cancelBtn) cancelBtn.hidden = true;
 
@@ -1089,6 +1102,7 @@ async function startUnderstandingQuestion(question, anchor, scope = '') {
     if (!t) throw new Error('No thread returned');
     const id = t.id || t.ID;
     cuActive = { id, t, release: watchThread(id) };
+    cuHooks.onViewChange?.();
     await refreshThreadList();
     renderActiveThread(t);
   } catch (err) {
@@ -1108,6 +1122,7 @@ async function openThread(id) {
   try {
     const t = await api('/api/threads/get', { id });
     cuActive = { id, t, release: watchThread(id) };
+    cuHooks.onViewChange?.();
     renderThreadRail();
     renderActiveThread(t);
   } catch (err) {
@@ -1134,6 +1149,8 @@ async function sendFollowup({ nodeId = '', nodeTitle = '', message = '' } = {}) 
   const msg = String(message || '').trim();
   if (!msg && !nodeId) return;
 
+  cuLastFollowupNodeId = nodeId || '';
+  cuLastFollowupQuestion = msg;
   setStatusBadge(nodeId ? `Tracing ${nodeTitle || nodeId}…` : 'Updating flow…', 'loading');
   try {
     const res = await apiPostJson('/api/understanding/followup', {
@@ -1237,13 +1254,44 @@ function renderActiveThread(t) {
       }
     }
 
-    // If a newer completed follow-up turn returned prose (not a new graph), show it cleanly
+    // Attach all prose follow-up turns after latestGraphIdx directly above each card's input box
+    const byNode = new Map();
+    let fallbackProse = '';
+    for (let i = latestGraphIdx + 1; i < turns.length; i++) {
+      const tr = turns[i];
+      const rep = (tr.reply || tr.Reply || '').trim();
+      const running = !!(tr.running || tr.Running);
+      const pr = tr.prompt || tr.Prompt || '';
+      const isProse = rep && !extractFlowGraph(rep);
+      if (!isProse && !running) continue;
+      const nid = (pr.match(/node `([^`]+)`/) || [])[1] || (i === turns.length - 1 ? cuLastFollowupNodeId : '');
+      const qMatch = pr.match(/of the current flow:\n([\s\S]*?)\n\n/);
+      const qText = qMatch ? qMatch[1].trim() : (i === turns.length - 1 && nid === cuLastFollowupNodeId ? cuLastFollowupQuestion : '');
+      if (nid) {
+        if (!byNode.has(nid)) byNode.set(nid, []);
+        byNode.get(nid).push({ question: qText, html: isProse ? thrMd(rep) : '', loading: running && !isProse });
+      } else if (isProse) {
+        fallbackProse = rep;
+      }
+    }
+
+    let anyUnattached = '';
+    for (const [nid, entries] of byNode.entries()) {
+      const attached = view ? view.setNodeFollowup(nid, entries) : false;
+      if (!attached) {
+        const lastWithHtml = [...entries].reverse().find(e => e.html);
+        if (lastWithHtml) anyUnattached = lastWithHtml.html;
+      }
+    }
+
     if (proseEl) {
-      const newerProseTurn = latestGraphIdx < turns.length - 1 ? lastTurn : null;
-      const proseReply = newerProseTurn ? (newerProseTurn.reply || newerProseTurn.Reply || '').trim() : '';
-      if (proseReply && !extractFlowGraph(proseReply)) {
+      if (fallbackProse) {
         const body = $('#cu-prose-body');
-        if (body) body.innerHTML = thrMd(proseReply);
+        if (body) body.innerHTML = thrMd(fallbackProse);
+        proseEl.hidden = false;
+      } else if (anyUnattached) {
+        const body = $('#cu-prose-body');
+        if (body) body.innerHTML = anyUnattached;
         proseEl.hidden = false;
       } else {
         proseEl.hidden = true;
@@ -1294,25 +1342,43 @@ function renderTracingCard(question, tools) {
   if (!tracingEl) return;
   const all = tools || [];
   const total = all.length;
-  const maxShown = 10;
-  const startIdx = Math.max(0, total - maxShown);
-  const recent = all.slice(startIdx);
-  const stepsHtml = recent.length
-    ? `<ol class="cu-trace-tools" start="${startIdx + 1}">${recent.map((t, i) => `<li><span class="cu-trace-num">#${startIdx + i + 1}</span><span class="cu-trace-text" title="${esc(t)}">${esc(truncate(t, 110))}</span></li>`).join('')}</ol>`
-    : '<p class="cu-trace-sub">Reading relevant files and tracing the execution flow…</p>';
   const countLabel = total > 0 ? ` · ${total} ${total === 1 ? 'step' : 'steps'}` : '';
-  tracingEl.innerHTML = `
-    <div class="cu-trace-card">
-      <div class="cu-trace-head">
-        <span class="cu-spinner"></span>
-        <span class="cu-trace-title">Tracing flow${countLabel}</span>
+
+  // Keep the card + spinner mounted in place so CSS spin animation never resets on delta frames
+  let card = tracingEl.querySelector('.cu-trace-card');
+  if (!card) {
+    tracingEl.innerHTML = `
+      <div class="cu-trace-card">
+        <div class="cu-trace-head">
+          <span class="cu-spinner"></span>
+          <span class="cu-trace-title"></span>
+        </div>
+        <div class="cu-trace-q"></div>
+        <div class="cu-trace-body"></div>
       </div>
-      <div class="cu-trace-q">${esc(question)}</div>
-      ${stepsHtml}
-    </div>
-  `;
-  const listEl = tracingEl.querySelector('.cu-trace-tools');
-  if (listEl) listEl.scrollTop = listEl.scrollHeight;
+    `;
+    card = tracingEl.querySelector('.cu-trace-card');
+  }
+  const titleEl = card.querySelector('.cu-trace-title');
+  const nextTitle = `Tracing flow${countLabel}`;
+  if (titleEl && titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle;
+
+  const qEl = card.querySelector('.cu-trace-q');
+  if (qEl && qEl.textContent !== (question || '')) qEl.textContent = question || '';
+
+  const bodyEl = card.querySelector('.cu-trace-body');
+  const sig = `${total}:${total > 0 ? all[total - 1] : ''}`;
+  if (bodyEl && bodyEl.dataset.sig !== sig) {
+    bodyEl.dataset.sig = sig;
+    const maxShown = 10;
+    const startIdx = Math.max(0, total - maxShown);
+    const recent = all.slice(startIdx);
+    bodyEl.innerHTML = recent.length
+      ? `<ol class="cu-trace-tools" start="${startIdx + 1}">${recent.map((t, i) => `<li><span class="cu-trace-num">#${startIdx + i + 1}</span><span class="cu-trace-text" title="${esc(t)}">${esc(truncate(t, 110))}</span></li>`).join('')}</ol>`
+      : '<p class="cu-trace-sub">Reading relevant files and tracing the execution flow…</p>';
+    const listEl = bodyEl.querySelector('.cu-trace-tools');
+    if (listEl) listEl.scrollTop = listEl.scrollHeight;
+  }
 }
 
 function renderThreadRail() {

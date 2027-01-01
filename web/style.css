@@ -3955,9 +3955,11 @@ body.in-understanding-mode .understanding-view {
 .cu-spinner {
   width: 20px;
   height: 20px;
-  border: 2px solid var(--line);
+  flex: none;
+  border: 2px solid var(--bd-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
+  will-change: transform;
   animation: cu-spin .7s linear infinite;
 }
 @keyframes cu-spin { to { transform: rotate(360deg); } }
@@ -5095,19 +5097,20 @@ body.in-understanding-mode .understanding-view {
   animation: fg-flow-pulse 1.1s linear infinite;
 }
 .fg-edge-pill {
-  fill: var(--bg2);
-  stroke: var(--line);
-  stroke-width: 1;
+  fill: var(--bg3);
+  stroke: var(--bd-strong);
+  stroke-width: 1.2;
 }
 .fg-edge.is-active .fg-edge-pill {
+  fill: var(--bg2);
   stroke: var(--accent);
 }
 .fg-edge-label {
-  fill: var(--dim);
-  font: 500 10.5px var(--ui);
+  fill: var(--fg);
+  font: 600 11.5px var(--ui);
 }
 .fg-edge.is-active .fg-edge-label {
-  fill: var(--fg);
+  fill: var(--accent-fg);
 }
 
 @keyframes fg-flow-pulse {
@@ -5430,7 +5433,7 @@ body.in-understanding-mode .understanding-view {
   border-color: var(--accent);
   color: var(--accent-fg);
 }
-.fg-card.is-compact .fg-card-ask {
+.fg-card.is-compact .fg-card-pseudo {
   display: none;
 }
 
@@ -6823,4 +6826,73 @@ body.in-understanding-mode .understanding-view {
 .cu-trace-ex-btn:hover {
   border-color: var(--accent);
   color: var(--accent-fg);
+}
+
+/* Inline follow-up answer attached directly beneath a flow card */
+.fg-card-followup {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--bd));
+  background: var(--bg);
+  font: 12px/1.5 var(--ui);
+  color: var(--fg);
+  user-select: text;
+}
+.fg-fu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.fg-fu-badge {
+  font: 600 10px/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-fg);
+}
+.fg-fu-q {
+  font: 500 11.5px/1.4 var(--ui);
+  color: var(--dim);
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--bd);
+}
+.fg-fu-body {
+  max-height: 240px;
+  overflow-y: auto;
+  word-break: break-word;
+}
+.fg-fu-body p { margin: 0 0 6px; }
+.fg-fu-body p:last-child { margin-bottom: 0; }
+.fg-fu-body code {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg3);
+}
+.fg-fu-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+
+/* Multi-turn follow-up list stacked above the card's input box */
+.fg-card-followup {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+.fg-fu-list {
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fg-fu-entry.is-next {
+  padding-top: 8px;
+  border-top: 1px dashed var(--bd);
 }

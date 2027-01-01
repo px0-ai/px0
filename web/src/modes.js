@@ -54,6 +54,7 @@ export function initModes() {
       setMode('code');
       if (path) openFile(path, { line: line || 1 });
     },
+    onViewChange: () => drawTabs(),
   });
 
   setUnderstandHandler((info) => {

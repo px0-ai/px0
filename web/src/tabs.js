@@ -17,6 +17,7 @@ import { syncDiffView, layoutPref, diffScrollTop, setDiffMode, setSourceJumpHand
 import { syncImageView } from './imageview.js';
 import { syncEditUI, editTextarea, updateGutter, centerEditLine } from './editview.js';
 import { getMode, setMode } from './modes.js';
+import { isViewingOverview } from './understanding.js';
 
 // Recently closed files, newest last, for Alt+Shift+T.
 const closedTabs = [];
@@ -555,7 +556,8 @@ async function stepCommitFile(from, file) {
 }
 
 export function drawTabs() {
-  const inOverview = getMode() === 'understanding';
+  const inUnderstanding = getMode() === 'understanding';
+  const inOverview = inUnderstanding && isViewingOverview();
   const rootName = (S.meta?.root || '').split(/[\\/]/).filter(Boolean).pop() || 'Workspace';
   const overviewTab =
     '<div class="tab tab-overview' + (inOverview ? ' active' : '') + '" data-tab-overview="1" title="' + esc(rootName) + ' — Changes, Architecture & Flows ({Mod+Shift+U})">' +
@@ -563,7 +565,7 @@ export function drawTabs() {
     '<img class="tab-px0-logo logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="px0" height="12">' +
     '</div>';
   const fileTabs = S.tabs.map((t, i) =>
-    '<div class="tab' + (!inOverview && i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
+    '<div class="tab' + (!inUnderstanding && i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
     '" title="' + esc(t.path) + (t.diffRef ? ' — in commit ' + esc(t.diffRef.slice(0, 7)) : '') + '">' +
     (t.isImage ? '<svg class="tab-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="5.5" cy="5.5" r="1.5"/><path d="M14 10l-3.5-3.5L3 14"/></svg>' : '') +
     '<span class="tn">' + esc(t.name) + '</span>' +

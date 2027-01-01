@@ -6,8 +6,8 @@ import { esc } from './state.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CARD_WIDTH = 540;
-const COL_GAP = 84;
-const ROW_GAP = 38;
+const COL_GAP = 156;
+const ROW_GAP = 42;
 const STAGE_PAD = 56;
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.0;
@@ -583,8 +583,8 @@ export class FlowGraphView {
           return;
         }
       }
-      // Allow clicking buttons/links, typing follow-ups, or selecting text inside pseudocode without panning
-      if (e.target.closest('button, a, input, .fg-card-pseudo, .fg-card-ask')) return;
+      // Allow clicking buttons/links, typing follow-ups, or selecting text inside pseudocode/followups without panning
+      if (e.target.closest('button, a, input, .fg-card-pseudo, .fg-card-ask, .fg-card-followup')) return;
       this._closeMenu();
       this.dragging = true;
       this.dragStart = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, moved: false };
@@ -699,8 +699,6 @@ export class FlowGraphView {
       card.classList.toggle('is-compact', this.compact);
     }
     this._measureAndDraw({ animate: false });
-    if (this.compact) this.fit();
-    else this.focusStart();
   }
 
   toggleNodeCollapse(id) {
@@ -806,6 +804,57 @@ export class FlowGraphView {
 
   _applyTransform() {
     this.stage.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
+  }
+
+  setNodeFollowup(nodeId, input = {}) {
+    const card = this.cardEls.get(nodeId);
+    if (!card) return false;
+    const entries = Array.isArray(input) ? input : [input];
+    if (!entries.length) {
+      this.clearNodeFollowup(nodeId);
+      return false;
+    }
+    let box = card.querySelector('.fg-card-followup');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'fg-card-followup';
+      const askEl = card.querySelector('.fg-card-ask');
+      if (askEl) card.insertBefore(box, askEl);
+      else card.appendChild(box);
+    }
+    const anyLoading = entries.some(e => e.loading);
+    const itemsHtml = entries.map((e, idx) => {
+      const qHtml = e.question ? `<div class="fg-fu-q">${esc(e.question)}</div>` : '';
+      const bodyHtml = e.html
+        ? `<div class="fg-fu-body">${e.html}</div>`
+        : (e.loading ? '<div class="fg-fu-loading"><span class="cu-spinner"></span><span>Thinking…</span></div>' : '');
+      return `<div class="fg-fu-entry${idx > 0 ? ' is-next' : ''}">${qHtml}${bodyHtml}</div>`;
+    }).join('');
+    box.innerHTML = `
+      <div class="fg-fu-head">
+        <span class="fg-fu-badge">${anyLoading ? 'Answering…' : (entries.length > 1 ? `Follow-ups (${entries.length})` : 'Follow-up')}</span>
+        <button type="button" class="fg-fu-close mini" title="Dismiss" aria-label="Dismiss">&times;</button>
+      </div>
+      <div class="fg-fu-list">${itemsHtml}</div>
+    `;
+    const listEl = box.querySelector('.fg-fu-list');
+    if (listEl) listEl.scrollTop = listEl.scrollHeight;
+    box.querySelector('.fg-fu-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.clearNodeFollowup(nodeId);
+    });
+    this._measureAndDraw({ animate: false });
+    return true;
+  }
+
+  clearNodeFollowup(nodeId) {
+    const card = this.cardEls.get(nodeId);
+    if (!card) return;
+    const box = card.querySelector('.fg-card-followup');
+    if (box) {
+      box.remove();
+      this._measureAndDraw({ animate: false });
+    }
   }
 
   setVerification(results) {
@@ -1152,20 +1201,20 @@ export class FlowGraphView {
       let label = null;
       if (e.label) {
         const labelText = e.label.length > 26 ? e.label.slice(0, 25) + '…' : e.label;
-        const pillW = Math.max(36, labelText.length * 6.4 + 14);
-        const pillH = 18;
+        const pillW = Math.max(46, labelText.length * 7.2 + 20);
+        const pillH = 22;
         pill = svgEl('rect', {
           class: 'fg-edge-pill',
           x: labelX - pillW / 2,
           y: labelY - pillH / 2,
           width: pillW,
           height: pillH,
-          rx: 9,
+          rx: 11,
         });
         label = svgEl('text', {
           class: 'fg-edge-label',
           x: labelX,
-          y: labelY + 3.5,
+          y: labelY + 4,
           'text-anchor': 'middle',
         });
         label.textContent = labelText;
