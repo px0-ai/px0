@@ -31,7 +31,7 @@ See full performance benchmarks and comparisons at [px0.ai/benchmarks](https://p
 - **Multi-workspace workbench:** Run `px0` with no arguments for a single-port launchpad showing live branch and local-change status per repo, `+ Launch PR URL` child-process launching, and `New tab` support.
 
 ### Fast Ground-Truth Reading & Delegation
-- **Zero-latency code navigation:** Fuzzy file search (`Cmd/Ctrl+P`), workspace regex search (`Cmd/Ctrl+Shift+F`), symbol outline (`Cmd/Ctrl+Shift+O`), split/unified diffs with single-hunk staging, and optional zero-config LSP (`F12`, `Shift+F12`, Call Trails, inline diagnostics).
+- **Zero-latency code navigation:** Fuzzy file search (`Cmd/Ctrl+P`), workspace regex search (`Cmd/Ctrl+Shift+F`) with per-search include/exclude path filters, symbol outline (`Cmd/Ctrl+Shift+O`), split/unified diffs with single-hunk staging, and optional zero-config LSP (`F12`, `Shift+F12`, Call Trails, inline diagnostics).
 - **Harness-agnostic agent handoff:** Anchor multi-turn Threads (`Alt+T`) or inline edits (`Alt+E`) to code ranges and dispatch to Claude Code, Cursor Agent, Antigravity, OpenCode, Codex, Aider, or Goose.
 - **Remote-first & rich viewers:** Run on any VM or container (`-host 0.0.0.0`) with virtualized rendering for 400,000-line files, 14 themes, Markdown + Mermaid preview, CSV/TSV table view, image inspector, and quick in-place edits (`Cmd/Ctrl+E`).
 
