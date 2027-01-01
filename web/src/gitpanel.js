@@ -18,11 +18,13 @@ import { handleGitStatus, triggerRefresh } from './gitstream.js';
 import { registerAgentPicker } from './agent.js';
 
 const panel = () => $('#git-panel');
+let gitPanelUserToggled = false;
 
 export function initGitPanel() {
   if (!panel()) return;
 
   $('#git-panel-collapse')?.addEventListener('click', () => {
+    gitPanelUserToggled = true;
     panel()?.classList.toggle('collapsed');
     layout(); render();
   });
@@ -118,6 +120,13 @@ export function updateGitPanel(payload) {
     branchEl.title = branch;
   }
   const staged = payload?.staged ? Object.keys(payload.staged).length : 0;
+  const unstaged = payload?.files ? Object.keys(payload.files).length : 0;
+  // Keep Read mode calm: collapse the git panel by default when working tree is clean,
+  // unless the user explicitly toggled it.
+  if (!gitPanelUserToggled && panel()) {
+    const isClean = staged === 0 && unstaged === 0;
+    panel().classList.toggle('collapsed', isClean);
+  }
   const changed = payload?.gitChanges ?? (payload?.statuses ? Object.keys(payload.statuses).length : (S.meta?.gitChanges || 0));
   const countsEl = $('#git-counts');
   if (countsEl) {

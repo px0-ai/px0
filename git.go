@@ -1230,6 +1230,54 @@ func gitCommitFiles(root, sha string) []CommitFile {
 	return files
 }
 
+// gitRangeFiles lists the files changed between two refs (from..to), scoped to
+// root's subtree the same way gitCommitFiles does.
+func gitRangeFiles(root, from, to string) []CommitFile {
+	info := gitProbe(root)
+	if !info.ok || from == "" || to == "" {
+		return nil
+	}
+	out, err := gitCmdFor(info, root, "diff", "--name-status", "-z", from, to).Output()
+	if err != nil {
+		return nil
+	}
+	key := repoRelKey(info, root)
+	var files []CommitFile
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i < len(fields); i++ {
+		st := fields[i]
+		if st == "" {
+			continue
+		}
+		letter := st[:1]
+		rename := letter == "R" || letter == "C"
+		if i+1 >= len(fields) {
+			break
+		}
+		fromPath, toPath := "", fields[i+1]
+		i++
+		if rename {
+			if i+1 >= len(fields) {
+				break
+			}
+			fromPath, toPath = toPath, fields[i+1]
+			i++
+		}
+		path, ok := key(toPath)
+		if !ok {
+			continue
+		}
+		f := CommitFile{Path: path, Status: letter}
+		if fromPath != "" {
+			if fp, ok := key(fromPath); ok {
+				f.From = fp
+			}
+		}
+		files = append(files, f)
+	}
+	return files
+}
+
 type numstat struct {
 	add, del int
 	binary   bool

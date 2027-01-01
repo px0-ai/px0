@@ -108,9 +108,9 @@ function buildWithNode(entryFile, outFile) {
     // Strip ES import declarations (single and multi-line)
     src = src.replace(/^\s*import(?:\s+[\s\S]*?from\s+)?\s*['"][^'"]+['"];?\s*$/gm, '');
 
-    // Replace `export const X =` / `export function X(` / `export async function X(` / `export let X`
+    // Replace `export const X =` / `export function X(` / `export async function X(` / `export let X` / `export class X`
     src = src.replace(/^\s*export\s+(?:async\s+)?function\s+/gm, (m) => m.replace('export ', ''));
-    src = src.replace(/^\s*export\s+(const|let|var)\s+/gm, '$1 ');
+    src = src.replace(/^\s*export\s+(const|let|var|class)\s+/gm, '$1 ');
     src = src.replace(/^\s*export\s*\{[\s\S]*?\}(?:\s*from\s*['"][^'"]+['"])?;?\s*$/gm, '');
     src = src.replace(/^\s*export\s+\*\s+from\s+['"][^'"]+['"];?\s*$/gm, '');
     src = src.replace(/^\s*export\s+default\s+.*?;?\s*$/gm, '');

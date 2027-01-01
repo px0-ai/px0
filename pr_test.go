@@ -1708,3 +1708,50 @@ func TestGitLabMerge(t *testing.T) {
 		t.Errorf("405: %v", err)
 	}
 }
+
+func TestSummarizePRChecksAndVerifyFlow(t *testing.T) {
+	sum := summarizePRChecks("abc123", []PRCheck{
+		{Name: "lint", Status: "completed", Conclusion: "success"},
+		{Name: "test-go", Status: "completed", Conclusion: "failure", Summary: "FAIL TestFoo"},
+		{Name: "build", Status: "in_progress", Conclusion: "pending"},
+	})
+	if sum.State != "failure" || sum.Total != 3 || sum.Passed != 1 || sum.Failed != 1 || sum.Pending != 1 {
+		t.Fatalf("unexpected summary: %+v", sum)
+	}
+	if sum.Checks[0].Name != "test-go" || sum.Checks[1].Name != "build" || sum.Checks[2].Name != "lint" {
+		t.Errorf("checks not sorted failure -> pending -> success: %+v", sum.Checks)
+	}
+
+	// Verify /api/understanding/verify against real files on disk
+	s, dir := newTestServer(t)
+	if err := os.WriteFile(filepath.Join(dir, "sample.go"), []byte("package main\nfunc a() {}\nfunc b() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	w := postJSON(t, s, "/api/understanding/verify", `{"nodes":[
+		{"id":"ok_node","file":"sample.go","startLine":1,"endLine":3},
+		{"id":"bad_line","file":"sample.go","startLine":99,"endLine":105},
+		{"id":"missing","file":"nope.go","startLine":1,"endLine":2}
+	]}`)
+	if w.Code != 200 {
+		t.Fatalf("verify status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res struct {
+		Results map[string]struct {
+			Verified bool   `json:"verified"`
+			Hash     string `json:"hash"`
+			Reason   string `json:"reason"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.Results["ok_node"].Verified || res.Results["ok_node"].Hash == "" {
+		t.Errorf("ok_node should be verified with hash: %+v", res.Results["ok_node"])
+	}
+	if res.Results["bad_line"].Verified {
+		t.Errorf("bad_line should not be verified: %+v", res.Results["bad_line"])
+	}
+	if res.Results["missing"].Verified {
+		t.Errorf("missing should not be verified: %+v", res.Results["missing"])
+	}
+}

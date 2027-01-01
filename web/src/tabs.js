@@ -8,7 +8,7 @@ import { pushHistory } from './history.js';
 import { warmLSP } from './lsp.js';
 import { loadOutline } from './outline.js';
 import { showPanel } from './panels.js';
-import { revealDir, treeEl } from './tree.js';
+import { revealDir, revealFile, treeEl } from './tree.js';
 import { clearLink } from './hover.js';
 import { clearFind } from './find.js';
 import { clearSelectAll } from './selbar.js';
@@ -16,6 +16,8 @@ import { syncPreview, previewing, previewLine } from './markdown.js';
 import { syncDiffView, layoutPref, diffScrollTop, setDiffMode, setSourceJumpHandler, setCommitStepHandler, scrollDiffToLine } from './diff.js';
 import { syncImageView } from './imageview.js';
 import { syncEditUI, editTextarea, updateGutter, centerEditLine } from './editview.js';
+import { getMode, setMode } from './modes.js';
+import { isViewingOverview } from './understanding.js';
 
 // Recently closed files, newest last, for Alt+Shift+T.
 const closedTabs = [];
@@ -41,8 +43,18 @@ function closeTabsForAction(action, index) {
   closeTabs(targets);
 }
 
+async function revealTabInExplorer(index) {
+  const tab = S.tabs[index];
+  if (!tab?.path) return;
+  await showPanel('files');
+  await revealFile(tab.path);
+}
+
 function openTabMenu(index, x, y) {
+  const tab = S.tabs[index];
   const actions = [
+    { action: 'reveal', label: 'Reveal in File Explorer', disabled: !tab?.path },
+    { separator: true },
     { action: 'close', label: 'Close', disabled: false },
     { action: 'all', label: 'Close All', disabled: false },
     { action: 'others', label: 'Close Others', disabled: S.tabs.length < 2 },
@@ -50,14 +62,21 @@ function openTabMenu(index, x, y) {
     { action: 'left', label: 'Close to the Left', disabled: index === 0 },
   ];
   tabMenu.replaceChildren();
-  for (const { action, label, disabled } of actions) {
+  for (const item of actions) {
+    if (item.separator) {
+      const sep = document.createElement('div');
+      sep.className = 'sel-menu-sep';
+      sep.setAttribute('role', 'separator');
+      tabMenu.append(sep);
+      continue;
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'sel-menu-item';
-    button.dataset.tabAction = action;
+    button.dataset.tabAction = item.action;
     button.setAttribute('role', 'menuitem');
-    button.textContent = label;
-    button.disabled = disabled;
+    button.textContent = item.label;
+    button.disabled = item.disabled;
     tabMenu.append(button);
   }
   tabMenuIndex = index;
@@ -160,6 +179,9 @@ export async function openFile(path, opts = {}) {
   }
   if (prev && prev !== S.tabs[idx]) prev.scrollTop = vp.scrollTop;
   if (prev !== S.tabs[idx]) { clearSelectAll(); clearFind(); }
+  if (getMode() === 'understanding') {
+    setMode('code');
+  }
   S.active = idx;
   const d = S.tabs[idx];
   if (d) {
@@ -189,7 +211,8 @@ export async function openFile(path, opts = {}) {
     document.body.classList.remove('editing-file');
   }
 
-  $('#empty').hidden = true;
+  const emptyEl = $('#empty');
+  if (emptyEl) emptyEl.hidden = true;
   syncImageView();
   syncPreview();
   syncDiffView();
@@ -484,7 +507,8 @@ function closeTabs(indices) {
     syncDiffView();
     syncEditUI();
     rowsEl.innerHTML = ''; sizer.style.height = '0px';
-    $('#empty').hidden = false; drawCrumbs();
+    drawCrumbs();
+    setMode('understanding', { resetToOverview: true });
     drawTabs(); updateStatus();
     for (const event of closedEvents) emit('tab:closed', event);
     emit('tabs:cleared');
@@ -532,8 +556,16 @@ async function stepCommitFile(from, file) {
 }
 
 export function drawTabs() {
-  $('#tabs').innerHTML = S.tabs.map((t, i) =>
-    '<div class="tab' + (i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
+  const inUnderstanding = getMode() === 'understanding';
+  const inOverview = inUnderstanding && isViewingOverview();
+  const rootName = (S.meta?.root || '').split(/[\\/]/).filter(Boolean).pop() || 'Workspace';
+  const overviewTab =
+    '<div class="tab tab-overview' + (inOverview ? ' active' : '') + '" data-tab-overview="1" title="' + esc(rootName) + ' — Changes, Architecture & Flows ({Mod+Shift+U})">' +
+    '<img class="tab-px0-logo logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" height="12">' +
+    '<img class="tab-px0-logo logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="px0" height="12">' +
+    '</div>';
+  const fileTabs = S.tabs.map((t, i) =>
+    '<div class="tab' + (!inUnderstanding && i === S.active ? ' active' : '') + (t.isImage ? ' tab-image' : '') + (t.deleted ? ' tab-deleted' : '') + (t.dirty ? ' tab-dirty' : '') + '" data-i="' + i +
     '" title="' + esc(t.path) + (t.diffRef ? ' — in commit ' + esc(t.diffRef.slice(0, 7)) : '') + '">' +
     (t.isImage ? '<svg class="tab-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="5.5" cy="5.5" r="1.5"/><path d="M14 10l-3.5-3.5L3 14"/></svg>' : '') +
     '<span class="tn">' + esc(t.name) + '</span>' +
@@ -541,12 +573,19 @@ export function drawTabs() {
     (t.diffRef ? '<span class="tab-ref">@' + esc(t.diffRef.slice(0, 7)) + '</span>' : '') +
     (t.dirty ? '<span class="tab-dirty-dot" title="Unsaved changes">●</span>' : '') +
     '<span class="x" data-close="' + i + '" title="' + withKeys('Close tab ({Alt+W})') + '"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6"/></svg></span></div>').join('');
+  $('#tabs').innerHTML = overviewTab + fileTabs;
   const act = $('#tabs .tab.active');
   if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 export function switchTab(i) {
-  if (i === S.active || !S.tabs[i]) return;
+  if (!S.tabs[i]) return;
+  const wasOverview = getMode() === 'understanding';
+  if (wasOverview) {
+    setMode('code');
+  } else if (i === S.active) {
+    return;
+  }
   clearLink();
   const prev = doc_();
   if (prev) {
@@ -606,23 +645,33 @@ export function initTabs() {
     const button = e.target.closest('[data-tab-action]');
     if (!button || button.disabled) return;
     const index = tabMenuIndex;
+    const action = button.dataset.tabAction;
     closeTabMenu();
-    closeTabsForAction(button.dataset.tabAction, index);
+    if (action === 'reveal') {
+      revealTabInExplorer(index);
+      return;
+    }
+    closeTabsForAction(action, index);
   });
   $('#tabs').addEventListener('click', e => {
     closeTabMenu();
+    if (e.target.closest('[data-tab-overview]')) {
+      setMode('understanding', { resetToOverview: true });
+      drawTabs();
+      return;
+    }
     const x = e.target.closest('[data-close]');
     if (x) { closeTab(+x.dataset.close); return; }
     const t = e.target.closest('.tab');
-    if (t) switchTab(+t.dataset.i);
+    if (t && t.dataset.i !== undefined) switchTab(+t.dataset.i);
   });
   $('#tabs').addEventListener('auxclick', e => {
     const t = e.target.closest('.tab');
-    if (t && e.button === 1) { e.preventDefault(); closeTab(+t.dataset.i); }
+    if (t && t.dataset.i !== undefined && e.button === 1) { e.preventDefault(); closeTab(+t.dataset.i); }
   });
   $('#tabs').addEventListener('contextmenu', e => {
     const tab = e.target.closest('.tab');
-    if (!tab) { closeTabMenu(); return; }
+    if (!tab || tab.dataset.i === undefined) { closeTabMenu(); return; }
     e.preventDefault();
     openTabMenu(+tab.dataset.i, e.clientX, e.clientY);
   });

@@ -3,18 +3,21 @@ import { $, $$, S, api } from './state.js';
 import { layout, render } from './renderer.js';
 import { updateStatus } from './status.js';
 import { loadOutline } from './outline.js';
-import { treeEl, refreshTree, setSidebarMode, hasGitView } from './tree.js';
+import { treeEl, refreshTree, setSidebarMode, hasGitView, inGitMode } from './tree.js';
 import { reloadOpenTabs } from './tabs.js';
 import { showToast } from './ui.js';
 import { refreshUnpushed } from './unpushed.js';
 
 export async function showPanel(name) {
-  document.body.classList.remove('side-hidden');
-  if (name === 'files') {
+  const wasHidden = document.body.classList.contains('side-hidden');
+  if (wasHidden) document.body.classList.remove('side-hidden');
+  if (name === 'files' && inGitMode()) {
     await setSidebarMode('files');
   }
-  layout();
-  render();
+  if (wasHidden) {
+    layout();
+    render();
+  }
 }
 
 export async function reindexWorkspace() {
@@ -44,6 +47,29 @@ export async function reindexWorkspace() {
 
 export function initPanels() {
   $('#btn-reindex').addEventListener('click', reindexWorkspace);
+
+  // Sidebar header overflow menu (⋯)
+  const moreBtn = $('#btn-side-more');
+  const moreMenu = $('#side-more-menu');
+  if (moreBtn && moreMenu) {
+    const closeMore = () => {
+      moreMenu.hidden = true;
+      moreBtn.setAttribute('aria-expanded', 'false');
+    };
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const opening = moreMenu.hidden;
+      moreMenu.hidden = !opening;
+      moreBtn.setAttribute('aria-expanded', String(opening));
+    });
+    moreMenu.addEventListener('click', () => closeMore());
+    document.addEventListener('click', (e) => {
+      if (!moreMenu.hidden && !e.target.closest('.side-more-wrap')) closeMore();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !moreMenu.hidden) closeMore();
+    });
+  }
 
   /* sidebar resize */
   (() => {

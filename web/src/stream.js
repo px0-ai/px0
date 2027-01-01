@@ -2,8 +2,8 @@
 //
 // The tab's one EventSource. Browsers allow six HTTP/1.1 connections per
 // host, shared by every tab, and each open EventSource holds one for good.
-// Per-feature streams (thread list, open thread, review workflow, stage
-// thread) used to add up until no slot was left for ordinary requests, at
+// Per-feature streams (thread list, open thread, understanding threads) used
+// to add up until no slot was left for ordinary requests, at
 // which point every fetch queued forever and the UI went blank. So every
 // live feed rides on /api/stream: features say which topics they want and
 // subscribe to event names; changing topics reopens the connection, and
@@ -11,7 +11,7 @@
 
 const handlers = new Map(); // event name -> Set<fn(data)>
 const threadRefs = new Map(); // thread id -> number of watchers
-const topics = { threads: false, review: false };
+const topics = { threads: false };
 
 let es = null;
 let wanted = false; // the owner (gitstream) wants the stream open
@@ -85,7 +85,6 @@ export function watchThread(id) {
 function streamUrl() {
   const u = new URL('api/stream', document.baseURI || location.href);
   if (topics.threads) u.searchParams.set('threads', '1');
-  if (topics.review) u.searchParams.set('review', '1');
   for (const id of threadRefs.keys()) u.searchParams.append('thread', id);
   return u.href;
 }

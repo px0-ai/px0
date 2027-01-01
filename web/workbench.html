@@ -36,10 +36,29 @@
                  aria-label="Folder path or pull request URL" aria-autocomplete="list" aria-controls="wb-suggest">
           <ul id="wb-suggest" class="wb-suggest" role="listbox" hidden></ul>
         </div>
-        <button type="submit" class="wb-btn wb-primary">Open</button>
+        <label class="wb-newtab-check" title="Launch in a new browser tab so this workbench stays open">
+          <input id="wb-newtab" type="checkbox">
+          <span>New tab</span>
+        </label>
+        <button type="submit" id="wb-open-btn" class="wb-btn wb-primary">Open</button>
       </form>
-      <p class="wb-keys"><kbd>/</kbd> focus · <kbd>Tab</kbd> complete folder · <kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> open</p>
+      <div class="wb-quick-bar">
+        <p class="wb-keys"><kbd>/</kbd> focus · <kbd>Tab</kbd> complete folder · <kbd>Enter</kbd> launch child workspace</p>
+        <button type="button" id="wb-pr-quick" class="wb-pr-quick">+ Launch PR URL</button>
+      </div>
       <p id="wb-msg" class="wb-msg" role="status" hidden></p>
+
+      <!-- Current directory awareness card: shows live branch & local changes -->
+      <section id="wb-cwd-card" class="wb-cwd-card" hidden>
+        <div class="wb-cwd-info">
+          <span class="wb-cwd-kicker">CURRENT DIRECTORY</span>
+          <div class="wb-cwd-title-row">
+            <strong id="wb-cwd-path"></strong>
+            <span id="wb-cwd-git" class="wb-git-pill" hidden></span>
+          </div>
+        </div>
+        <button type="button" id="wb-cwd-open" class="wb-btn wb-primary">Open Workspace →</button>
+      </section>
 
       <!-- Shown when a PR's repository has no known local clone: its PRs are
            always worktrees of one clone (workbench_clone.go). -->

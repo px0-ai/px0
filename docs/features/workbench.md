@@ -6,11 +6,11 @@ Running `px0` with no arguments opens the **workbench**: one page for opening an
 
 ## Opening things
 
-- **Type a path or paste a PR URL** into the box at the top and press Enter. Paths may be absolute, relative to the directory px0 was started in, or start with `~`. A path to a file opens its repository.
+- **Type a path or paste a PR URL** into the box at the top and press Enter. Paths may be absolute, relative to the directory px0 was started in, or start with `~`. Pasting a GitHub, GitLab, Gitea/Forgejo, or Bitbucket PR URL flips the submit button to **Launch PR →** and spawns a dedicated child `px0` process under `/w/<id>/`. Use the **`+ Launch PR URL`** quick button to jump straight to PR entry, or tick **New tab** to keep the workbench open while launching child workspaces.
+- **Current Directory Card.** When started inside a directory, a prominent banner shows the current folder alongside its live git branch and uncommitted change count (e.g., `master · 4 local changes` or `clean`) with a 1-click **Open Workspace →** button.
 - **Folder completion.** As you type a path, folders whose names start with what you typed (ignoring case) are listed below the box, with a `git` tag on repositories. Press **Tab** (or click) to complete into the highlighted folder and list what is inside it, **↑/↓** to choose, **Enter** to open, **Esc** to dismiss. Hidden folders are listed once you type the leading dot. The Browse panel follows along.
 - **Browse** the filesystem on the right. Folders that are git repositories carry a `git` tag. Click a folder to go into it, use **Open** on its row, or **Open this folder** for the one you are in. Tick **hidden** to list dot-folders.
-- **Open \<cwd\>** opens the directory px0 was started in, which is what a bare `px0` did before the workbench.
-- **Recent** lists every directory and pull request opened before, most recent first, including ones opened directly with `px0 <dir>` or `px0 <pr-url>`. Click a row to reopen it; Cmd/Ctrl-click opens it in a new tab.
+- **Recent** lists every directory and pull request opened before, most recent first, with live branch & `clean` / `N changed` status pills on git repositories. Click a row to reopen it, or click `↗` (or Cmd/Ctrl-click) to open it in a new tab.
 
 Each workspace opens at its own address, `/w/<id>/`, on the workbench's port. The address is stable, so a bookmarked or reloaded review simply reopens. The ▦ button in the explorer header leads back to the workbench.
 
@@ -20,6 +20,7 @@ Hover a row for its actions:
 
 | Action | Effect |
 | :--- | :--- |
+| ↗ | Open the workspace in a new browser tab while keeping the workbench open. |
 | ☆ / ★ | Pin to the top of the list, or unpin. Pinned entries are never dropped. |
 | ■ | Stop the running workspace and free its memory. Opening it again restarts it. |
 | ✕ | Stop it and remove it from the list. |

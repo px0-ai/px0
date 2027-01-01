@@ -12,6 +12,7 @@ import { handleGitStatus, triggerRefresh } from './gitstream.js';
 export const treeEl = $('#tree');
 const treeMenu = $('#tree-menu');
 let activeTreeTarget = null;
+let selectedTreeRow = null;
 export const openDirs = new Set();
 // A newer tree action invalidates responses from older directory requests.
 let expansionVersion = 0;
@@ -37,11 +38,8 @@ const GIT_STATUS = {
   C: ['git-A', 'copied'], '!': ['git-M', 'unmerged'],
 };
 
-export async function drawTree(dir, container, depth, isCurrent) {
-  let j;
-  try { j = await api('/api/tree', { dir }); } catch { return false; }
-  if (isCurrent && !isCurrent()) return false;
-  container.innerHTML = j.children.map(c => {
+function renderTreeChildren(children, container, depth) {
+  container.innerHTML = children.map(c => {
     const pad = 8 + depth * 12;
     // Ignored by .gitignore: still browsable, dimmed, and absent from search.
     const ig = c.ignored ? ' ignored' : '';
@@ -68,7 +66,14 @@ export async function drawTree(dir, container, depth, isCurrent) {
     return '<div class="tr file' + ig + gc + yc + sc + '" data-file="' + esc(c.path) + '"' + (c.status ? ' data-st="' + esc(c.status) + '"' : '') + (c.yourStatus ? ' data-yst="' + esc(c.yourStatus) + '"' : '') + ' style="padding-left:' + (pad + 12) + 'px" title="Open ' + esc(c.path) + note + '">' +
       '<span class="ic" data-t="' + fileKind(c.name) + '"></span><span class="nm">' + esc(c.name) + '</span>' + badge + tick + menuBtn + '</div>';
   }).join('');
-  relabelTreeBadges();
+  relabelTreeBadges(container);
+}
+
+export async function drawTree(dir, container, depth, isCurrent) {
+  let j;
+  try { j = await api('/api/tree', { dir }); } catch { return false; }
+  if (isCurrent && !isCurrent()) return false;
+  renderTreeChildren(j.children, container, depth);
   return true;
 }
 
@@ -95,8 +100,8 @@ function scopedCode(path, st, yst) {
   return st;
 }
 
-export function relabelTreeBadges() {
-  for (const row of treeEl.querySelectorAll('.tr.file[data-st]')) {
+export function relabelTreeBadges(root = treeEl) {
+  for (const row of root.querySelectorAll('.tr.file[data-st]')) {
     const badge = row.querySelector('.gs');
     if (!badge) continue;
     const code = scopedCode(row.dataset.file, row.dataset.st, row.dataset.yst);
@@ -235,51 +240,92 @@ export async function expandAllDirs() {
   }
 }
 
-/* Expand the tree down to dir and scroll it into view. */
-export async function revealDir(dir) {
+/* Expand the tree down to dir and optionally scroll it into view.
+   Fetches all unloaded ancestor directories in parallel (1 round-trip instead of N),
+   reuses already-loaded subtrees, and scopes DOM queries per level. */
+export async function revealDir(dir, { scroll = true } = {}) {
+  const cleanDir = dir ? dir.replace(/^\/+|\/+$/g, '') : '';
+  if (!cleanDir) return treeEl;
   const version = ++expansionVersion;
   const isCurrent = () => version === expansionVersion;
   setExpandBusy(false);
-  const parts = dir.split('/');
+
+  const parts = cleanDir.split('/');
+  const prefixes = new Array(parts.length);
   for (let i = 0; i < parts.length; i++) {
-    if (!isCurrent()) return;
-    const p = parts.slice(0, i + 1).join('/');
-    const row = treeEl.querySelector('[data-dir="' + CSS.escape(p) + '"]');
+    prefixes[i] = i === 0 ? parts[0] : prefixes[i - 1] + '/' + parts[i];
+  }
+
+  // Walk already-loaded levels so we only fetch unloaded ancestors.
+  const missing = [];
+  let probe = treeEl;
+  for (let i = 0; i < prefixes.length; i++) {
+    const p = prefixes[i];
+    const row = probe.querySelector(':scope > .tw > .tr.dir[data-dir="' + CSS.escape(p) + '"]');
     if (!row) break;
-    if (!row.classList.contains('open')) {
-      row.classList.add('open');
-      const kids = treeEl.querySelector('[data-kids="' + CSS.escape(p) + '"]');
-      if (kids) {
-        kids.classList.add('open');
-        openDirs.add(p);
-        const loaded = await drawTree(p, kids, p.split('/').length, isCurrent);
-        if (!isCurrent()) return;
-        if (loaded) kids.dataset.loaded = '1';
-        else {
-          row.classList.remove('open');
-          kids.classList.remove('open');
-          openDirs.delete(p);
-          break;
-        }
-      }
+    const kids = row.nextElementSibling;
+    if (kids && kids.dataset.loaded === '1') {
+      probe = kids;
+    } else {
+      for (let j = i; j < prefixes.length; j++) missing.push(prefixes[j]);
+      break;
     }
   }
-  if (!isCurrent()) return;
-  const last = treeEl.querySelector('[data-dir="' + CSS.escape(dir) + '"]');
-  if (last) last.scrollIntoView({ block: 'center' });
+
+  let fetched = null;
+  if (missing.length > 0) {
+    const entries = await Promise.all(
+      missing.map(p => api('/api/tree', { dir: p }).then(j => [p, j.children], () => [p, null]))
+    );
+    if (!isCurrent()) return null;
+    fetched = new Map(entries);
+  }
+
+  let parentEl = treeEl;
+  let lastRow = null;
+  for (let i = 0; i < prefixes.length; i++) {
+    const p = prefixes[i];
+    const row = parentEl.querySelector(':scope > .tw > .tr.dir[data-dir="' + CSS.escape(p) + '"]');
+    if (!row) break;
+    const kids = row.nextElementSibling;
+    if (!kids) break;
+    if (kids.dataset.loaded !== '1') {
+      const children = fetched?.get(p);
+      if (!children) break;
+      renderTreeChildren(children, kids, i + 1);
+      kids.dataset.loaded = '1';
+    }
+    row.classList.add('open');
+    kids.classList.add('open');
+    openDirs.add(p);
+    lastRow = row;
+    parentEl = kids;
+  }
+
+  if (scroll && lastRow) lastRow.scrollIntoView({ block: 'center' });
+  return parentEl;
+}
+
+function selectTreeRow(row) {
+  if (selectedTreeRow === row && row.classList.contains('sel')) return;
+  if (selectedTreeRow) selectedTreeRow.classList.remove('sel');
+  row.classList.add('sel');
+  selectedTreeRow = row;
 }
 
 export async function revealFile(path) {
-  if (!path) return;
+  if (!path) return false;
   path = path.replace(/^\/+/, '');
   const idx = path.lastIndexOf('/');
-  if (idx > 0) await revealDir(path.slice(0, idx));
-  const row = treeEl.querySelector('[data-file="' + CSS.escape(path) + '"]');
-  if (row) {
-    $$('.tr.sel', treeEl).forEach(x => x.classList.remove('sel'));
-    row.classList.add('sel');
-    row.scrollIntoView({ block: 'center' });
-  }
+  const container = idx > 0
+    ? await revealDir(path.slice(0, idx), { scroll: false })
+    : treeEl;
+  if (!container) return false;
+  const row = container.querySelector(':scope > .tr.file[data-file="' + CSS.escape(path) + '"]');
+  if (!row) return false;
+  selectTreeRow(row);
+  row.scrollIntoView({ block: 'center' });
+  return true;
 }
 
 export async function expandDirtyDirs(container = treeEl, version = expansionVersion, seen = new Set()) {
@@ -702,8 +748,7 @@ export function initTree() {
     }
     const f = e.target.closest('[data-file]');
     if (f) {
-      $$('.tr.sel', treeEl).forEach(x => x.classList.remove('sel'));
-      f.classList.add('sel');
+      selectTreeRow(f);
       // The scope picks the section: "Yours" opens Your changes with the PR's
       // folded, "PR changes" the reverse -- also for a tab that is already open
       // and has been toggled the other way.
