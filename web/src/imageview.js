@@ -19,7 +19,8 @@ export function syncImageView() {
   if (!imgView) return;
 
   if (isImageViewing(d)) {
-    $('#empty').hidden = true;
+    const emptyEl = $('#empty');
+    if (emptyEl) emptyEl.hidden = true;
     imgView.hidden = false;
     renderImageView(d);
   } else {

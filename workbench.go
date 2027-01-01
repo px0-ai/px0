@@ -724,12 +724,51 @@ func (wb *workbench) handlePing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"workbench": true, "version": version})
 }
 
+type wbGitStatus struct {
+	Git     bool   `json:"git"`
+	Branch  string `json:"branch,omitempty"`
+	Changed int    `json:"changed,omitempty"`
+}
+
+func wbGitBrief(dir string) wbGitStatus {
+	if dir == "" || !hasGitMarker(dir) {
+		return wbGitStatus{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-b")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return wbGitStatus{Git: true}
+	}
+	st := wbGitStatus{Git: true}
+	lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
+	for i, ln := range lines {
+		if i == 0 && strings.HasPrefix(ln, "## ") {
+			b := strings.TrimPrefix(ln, "## ")
+			if idx := strings.Index(b, "..."); idx >= 0 {
+				b = b[:idx]
+			}
+			b = strings.TrimPrefix(b, "No commits yet on ")
+			st.Branch = strings.TrimSpace(b)
+			continue
+		}
+		if strings.TrimSpace(ln) != "" {
+			st.Changed++
+		}
+	}
+	return st
+}
+
 type wbItemView struct {
 	wbItem
 	State    string `json:"state"`
 	Error    string `json:"error,omitempty"`
 	Progress string `json:"progress,omitempty"`
 	Href     string `json:"href"`
+	Branch   string `json:"branch,omitempty"`
+	Changed  int    `json:"changed,omitempty"`
 }
 
 func (wb *workbench) view(it wbItem) wbItemView {
@@ -748,12 +787,23 @@ func (wb *workbench) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	items := wb.store.Load().Items
 	views := make([]wbItemView, 0, len(items))
+	gitBudget := 12
 	for _, it := range items {
-		views = append(views, wb.view(it))
+		v := wb.view(it)
+		if it.Kind == "dir" && gitBudget > 0 {
+			if st := wbGitBrief(it.Path); st.Git {
+				v.Branch = st.Branch
+				v.Changed = st.Changed
+			}
+			gitBudget--
+		}
+		views = append(views, v)
 	}
 	home, _ := os.UserHomeDir()
+	cwdGit := wbGitBrief(wb.cwd)
 	writeJSON(w, map[string]any{
 		"cwd":     wb.cwd,
+		"cwdGit":  cwdGit,
 		"home":    home,
 		"sep":     string(filepath.Separator),
 		"version": version,

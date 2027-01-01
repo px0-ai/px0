@@ -429,16 +429,18 @@ function thrDrawList() {
 }
 
 function thrApplyList(next) {
+  const filtered = (next || []).filter(t => t.kind !== 'understanding');
   const was = new Map(thr.list.map(t => [t.id, t.running]));
-  thr.list = next;
+  thr.list = filtered;
   // A turn that just finished may have rewritten files under open tabs.
-  if (next.some(t => was.get(t.id) && !t.running && t.touched)) reloadWorkspace(null, 'Thread');
+  if (filtered.some(t => was.get(t.id) && !t.running && t.touched)) reloadWorkspace(null, 'Thread');
   thrDrawList();
 }
 
 function thrConnectList() {
   onStream('threads:list', thrApplyList);
   onStream('threads:summary', sm => {
+    if (sm?.kind === 'understanding') return;
     const next = thr.list.filter(t => t.id !== sm.id);
     next.push(sm);
     next.sort((a, b) => b.updated - a.updated);

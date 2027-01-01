@@ -84,8 +84,6 @@ type Server struct {
 
 	workbenchURL string // the workbench's base path, when this px0 is one of its workspaces
 
-	reviewFlow *ReviewWorkflowManager
-
 	lastReq atomic.Int64 // unix nanos of the most recent request
 
 	// streamsDone closes when the HTTP server starts shutting down, so event
@@ -227,16 +225,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc(s.routePath("/api/threads/delete"), s.handleThreadDelete)
 	s.mux.HandleFunc(s.routePath("/api/threads/revert"), s.handleThreadRevert)
 	s.mux.HandleFunc(s.routePath("/api/threads/stream"), s.handleThreadStream)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/config"), s.handleReviewWorkflowConfig)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/run"), s.handleReviewWorkflowRun)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/stop"), s.handleReviewWorkflowStop)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/status"), s.handleReviewWorkflowStatus)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/stream"), s.handleReviewWorkflowStream)
-	s.mux.HandleFunc(s.routePath("/api/review-workflow/finding/dismiss"), s.handleReviewFindingDismiss)
-	s.mux.HandleFunc(s.routePath("/api/review/walkthrough"), s.handleReviewWalkthrough)
 	s.mux.HandleFunc(s.routePath("/api/understanding"), s.handleCodeUnderstanding)
+	s.mux.HandleFunc(s.routePath("/api/understanding/ask"), s.handleUnderstandingAsk)
+	s.mux.HandleFunc(s.routePath("/api/understanding/walkthrough"), s.handleUnderstandingWalkthrough)
+	s.mux.HandleFunc(s.routePath("/api/understanding/followup"), s.handleUnderstandingFollowup)
+	s.mux.HandleFunc(s.routePath("/api/understanding/verify"), s.handleUnderstandingVerify)
 	s.mux.HandleFunc(s.routePath("/api/settings"), s.handleSettings)
 	s.mux.HandleFunc(s.routePath("/api/pr/meta"), s.handlePRMeta)
+	s.mux.HandleFunc(s.routePath("/api/pr/checks"), s.handlePRChecks)
 	s.mux.HandleFunc(s.routePath("/api/pr/comments"), s.handlePRComments)
 	s.mux.HandleFunc(s.routePath("/api/pr/comments/delete"), s.handlePRCommentDelete)
 	s.mux.HandleFunc(s.routePath("/api/pr/submit"), s.handlePRSubmit)
@@ -265,7 +261,6 @@ func NewServer(ix *Index, lsp *lspManager, basePaths ...string) *Server {
 	s.session = newSessionManager(s.basePath, ix.Root())
 	s.gitWatcher = NewGitWatcher(ix)
 	s.gitWatcher.Start(context.Background())
-	s.reviewFlow = newReviewWorkflowManager(s)
 	s.registerRoutes()
 	s.lastReq.Store(time.Now().UnixNano())
 	go s.scavenge()
@@ -1755,7 +1750,6 @@ func (s *Server) handleGutter(w http.ResponseWriter, r *http.Request) {
 //
 //	threads=1    thread list events, as threads:<event>
 //	thread=<id>  one thread's events, as thread:<event> {"id":..,"data":..}; repeatable
-//	review=1     review workflow events, as review:<event>
 func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -1938,34 +1932,6 @@ func (s *Server) subscribeStreamFeeds(r *http.Request, w io.Writer, flusher http
 			}
 			threadFrames(id, ch, first, unsub)
 		}
-	}
-
-	if s.reviewFlow != nil && q.Get("review") == "1" {
-		ch, unsub := s.reviewFlow.subscribe()
-		if runData, err := json.Marshal(s.reviewFlow.getRun()); err == nil {
-			snapshots = append(snapshots, fmt.Sprintf("event: review:snapshot\ndata: %s\n\n", runData)...)
-		}
-		frames := make(chan []byte)
-		go func() {
-			defer close(frames)
-			defer unsub()
-			for {
-				select {
-				case ev, open := <-ch:
-					if !open {
-						return
-					}
-					select {
-					case frames <- []byte(fmt.Sprintf("event: review:%s\ndata: %s\n\n", ev.Name, ev.Data)):
-					case <-ctx.Done():
-						return
-					}
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-		forward(frames)
 	}
 
 	if len(snapshots) > 0 {

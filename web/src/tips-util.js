@@ -253,6 +253,28 @@ export const DEFAULT_TIPS = [
     tag: "Shortcuts",
     content: "Press **`?`** anywhere in px0 (when not focused on a text input) to view the cheat sheet of all navigation, editing, and review shortcuts.",
     shortcut: "?"
+  },
+  {
+    id: "change-walkthrough",
+    title: "Guided Change Walkthroughs",
+    category: "AI",
+    tag: "Understand",
+    content: "Click **Build walkthrough** on the landing tab to group a large PR or local diff into logical themes with **Before/After** deltas, watch-outs, and side-by-side Diff Peek.",
+    shortcut: "Mod+Shift+U"
+  },
+  {
+    id: "blind-commit-push",
+    title: "One-Click Blind Commit & Push",
+    category: "Git",
+    tag: "Git",
+    content: "Use **Blind Commit & Push** on the Uncommitted changes card to stage all files, write a commit message following your **commit instructions**, commit, and push in one step."
+  },
+  {
+    id: "pr-ci-checks",
+    title: "Live PR CI Checks & Failure Tracing",
+    category: "Git",
+    tag: "PR Review",
+    content: "Click the **CI Checks** pill in the top PR bar to inspect check runs, durations, and failure logs across GitHub, GitLab, Gitea, and Bitbucket—then click **Understand** to trace any failing check."
   }
 ];
 

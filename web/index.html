@@ -15,31 +15,54 @@
 <!-- Every web/themes/*.css joined by the server. See docs/internals/styling-and-themes.md. -->
 <link rel="stylesheet" href="static/themes.css">
 </head>
-<body class="right-hidden threads-hidden">
+<body class="right-hidden threads-hidden in-understanding-mode">
 <div id="app">
-  <!-- Top Control Bar (Level 1 Menu): Mode toggle + View actions -->
+  <!-- Single Unified Top Bar: Tabs (Workspace + Files) + PR strip + Context actions -->
   <header id="main-top-bar" class="main-top-bar">
-    <!-- Workplace mode switch: Code, Review, and Code Understanding -->
-    <div id="mode-switch" class="view-switch mode-switch" role="group" aria-label="Workplace Mode">
-      <button id="btn-mode-code" class="active" title="Code Mode ({Mod+Shift+C})">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-        <span>Code</span>
+    <button id="btn-expand-side" class="top-bar-btn btn-expand-side" type="button" title="Show sidebar ({Mod+B})" aria-label="Show sidebar" hidden>
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+    </button>
+
+    <!-- Unified Tab Strip: pinned Workspace tab + open file/diff tabs -->
+    <div id="tabs" class="top-tabs"></div>
+
+    <!-- Compact single-line PR Context Strip (shown only in PR mode) -->
+    <div id="pr-top-strip" class="pr-top-strip" hidden>
+      <button id="pr-top-title-btn" class="pr-top-title-btn" type="button" title="View pull request description">
+        <span id="pr-top-num" class="pr-top-num"></span>
+        <span id="pr-top-title" class="pr-top-title"></span>
       </button>
-      <button id="btn-mode-review" title="Review Workflow ({Mod+Shift+V})">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+      <span id="pr-top-merged" class="pr-merged-badge" hidden>Merged</span>
+      <button id="pr-ci-pill" class="pr-top-pill pr-ci-pill" type="button" title="CI checks & status" hidden>
+        <span id="pr-ci-dot" class="pr-ci-dot"></span>
+        <span id="pr-ci-label">Checks</span>
+        <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
+      </button>
+      <button id="pr-top-comments-btn" class="pr-top-pill" type="button" title="Toggle PR comments">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span id="pr-top-comments-count">0</span>
+      </button>
+      <button id="pr-top-review-btn" class="pr-top-pill pr-top-review-btn" type="button" title="Review, approve, or merge this PR">
         <span>Review</span>
-        <span id="review-badge-status" class="review-status-dot" hidden></span>
-      </button>
-      <button id="btn-mode-understanding" title="Code Understanding ({Mod+Shift+U})">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-        <span>Code Understanding</span>
+        <span id="pr-top-draft-dot" class="pr-top-draft-dot" hidden></span>
+        <svg viewBox="0 0 10 10" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5L5 6.5L8 3.5"/></svg>
       </button>
     </div>
 
     <div class="main-top-bar-spacer"></div>
 
+    <!-- Understand-tab controls (shown only when Overview / Walkthrough / Flow is active) -->
+    <div id="cu-top-controls" class="cu-top-controls">
+      <span id="cu-status-badge" class="cu-status-badge" hidden></span>
+      <button type="button" id="cu-cancel-run" class="cu-header-btn" hidden title="Cancel active trace">Cancel</button>
+      <div class="cu-header-agent" id="cu-ask-form">
+        <select class="agent-harness-select" id="cu-ask-harness" title="Coding harness"></select>
+        <select class="agent-model-select" id="cu-ask-model" title="Model"></select>
+      </div>
+    </div>
+
     <!-- View-mode switches: Diff, Markdown preview, Edit controls, Sidebar toggle -->
-    <div id="view-switches">
+    <div id="view-switches" hidden>
       <!-- Markdown tabs only: switch between the rendered file and its source -->
       <div id="md-switch" class="view-switch" role="group" aria-label="Preview or source" hidden>
         <button data-md="preview" title="Rendered view ({Alt+M})">Preview</button>
@@ -103,7 +126,7 @@
   <div id="app-body">
   <!-- SECTION: Sidebar (File explorer tree) -->
   <aside id="side">
-    <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><button id="btn-new-file" class="mini" title="New File" aria-label="New File"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button><button id="btn-new-folder" class="mini" title="New Folder" aria-label="New Folder"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></button><button id="btn-collapse-tree" class="mini" title="Collapse all folders" aria-label="Collapse all folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg></button><button id="btn-expand-tree" class="mini" title="Expand all project folders (ignored folders stay closed)" aria-label="Expand all project folders"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg></button><button id="btn-reindex" class="mini" title="Re-index"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button></span></header>
+    <header class="panel-head"><span id="root-name">-</span><span class="panel-actions"><div class="sidebar-toggle" role="group" aria-label="Explorer view mode"><button id="btn-files" class="toggle-btn active" title="File Explorer (show all files)" aria-label="File Explorer"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button><button id="btn-changed" class="toggle-btn" title="Git changes (show changed files only)" aria-label="Git changes"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 3.5"/></svg></button></div><div class="side-more-wrap"><button id="btn-side-more" class="mini" title="Explorer actions" aria-label="Explorer actions" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button><div id="side-more-menu" class="side-more-menu" role="menu" hidden><button id="btn-new-file" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg><span>New File</span></button><button id="btn-new-folder" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg><span>New Folder</span></button><div class="side-more-sep"></div><button id="btn-collapse-tree" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 11 12 6 17 11"/><polyline points="7 18 12 13 17 18"/></svg><span>Collapse all folders</span></button><button id="btn-expand-tree" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 6 12 11 17 6"/><polyline points="7 13 12 18 17 13"/></svg><span>Expand all folders</span></button><div class="side-more-sep"></div><button id="btn-reindex" class="side-more-item" role="menuitem"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Re-index workspace</span></button></div></div></span></header>
     <!-- PR review only (web/src/prscope.js): whole PR vs just your own changes -->
     <div id="scope-bar" class="scope-bar" role="group" aria-label="Changes to show" hidden>
       <button type="button" data-scope="all" class="active" aria-pressed="true" title="Every file this PR changes, plus your edits">PR changes <span id="scope-all-n" class="scope-n">0</span></button>
@@ -189,6 +212,16 @@
         </div>
       </div>
     </div>
+    <!-- History rail (shown inside the shared #side shell when on the px0 landing/Understand tab) -->
+    <div id="cu-thread-rail" class="cu-thread-rail">
+      <div class="cu-rail-sec">
+        <span>History</span>
+        <button id="btn-toggle-side" class="mini" type="button" title="Hide sidebar ({Mod+B})" aria-label="Hide sidebar">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+      <div id="cu-thread-list" class="cu-thread-list"></div>
+    </div>
     <footer class="side-foot">
       <a class="side-logo" href="https://px0.ai" target="_blank" rel="noopener" title="px0.ai">
         <img class="logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" width="35" height="13">
@@ -217,11 +250,8 @@
 
   <!-- SECTION: Main Editor Area -->
   <main id="main">
-    <!-- File Tabs (Level 2: directly below top menu bar) -->
-    <div id="tabs"></div>
-
     <!-- Virtualized Code Editor Viewport -->
-    <div id="editor">
+    <div id="editor" hidden>
       <!-- #viewport handles scrolling; #sizer sets full document scroll height; #rows renders only visible DOM rows -->
       <div id="viewport">
         <div id="sizer"><div id="rows"></div><div id="caret" hidden></div></div>
@@ -265,30 +295,6 @@
         </div>
       </div>
       <div id="minimap-hits"></div>
-
-      <!-- Welcome / Empty State Screen -->
-      <div id="empty">
-        <div class="empty-inner">
-          <div class="empty-logo">
-            <img class="logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" width="160" height="60">
-            <img class="logo-light" src="https://px0.ai/logo/px0-logo-light.png" alt="px0" width="160" height="60">
-            <span id="empty-ver"></span>
-          </div>
-          <dl>
-            <dt data-caps="Mod+K"></dt><dd>quick search / palette</dd>
-            <dt data-caps="Mod+P"></dt><dd>go to file</dd>
-            <dt data-caps="Mod+Shift+F"></dt><dd>search everywhere</dd>
-            <dt data-caps="Mod+Shift+O"></dt><dd>go to symbol</dd>
-            <dt data-caps="Mod+F"></dt><dd>find in file</dd>
-            <dt data-caps="Mod+G"></dt><dd>go to line</dd>
-            <dt data-caps="F12"></dt><dd>go to definition</dd>
-            <dt data-caps="Shift+F12"></dt><dd>find all references</dd>
-            <dt>hover</dt><dd>type and docs</dd>
-            <dt data-caps="Mod+,"></dt><dd>settings</dd>
-            <dt data-caps="?"></dt><dd>all shortcuts</dd>
-          </dl>
-        </div>
-      </div>
 
       <!-- Hovercard: Type signature, documentation, and quick AI/Usages actions -->
       <div id="hovercard" hidden></div>
@@ -340,204 +346,151 @@
       <div id="pr-comment-list" class="pr-comment-list" hidden></div>
     </div>
 
-    <!-- Review Mode Workspace (Full-screen dedicated UX) -->
-    <div id="review-view" class="review-view layout-vertical" hidden>
-      <!-- Top Review Header: Scope, Progress, Lens Switcher, Diff Mode & AI Audit -->
-      <header id="rv-header" class="rv-header">
-        <div class="rv-header-left">
-          <span id="rv-scope-pill" class="rv-scope-pill" title="Diff range">Changes</span>
-          <span id="rv-stats" class="rv-stats">0 files</span>
-          <div id="rv-progress" class="rv-progress" title="Review progress">
-            <div class="rv-progress-track"><div id="rv-progress-fill" class="rv-progress-fill" style="width:0%"></div></div>
-            <span id="rv-progress-label" class="rv-progress-label">0 / 0 reviewed</span>
-          </div>
-        </div>
+    <!-- Understand Workspace: Instant Architecture & Changes Overview + Deep-Dive Walkthroughs & Flows -->
+    <div id="understanding-view" class="understanding-view">
+      <div id="cu-workspace" class="cu-workspace">
+        <div id="cu-main" class="cu-main">
+          <!-- Main Split Area: Overview / Walkthrough / Flow Canvas on left, Code/Diff Peek on right -->
+          <div id="cu-flow-wrap" class="cu-flow-wrap">
+            <div class="cu-canvas-pane">
+              <!-- Instant Overview Dashboard (0ms static architecture & live changes map) -->
+              <div id="cu-empty" class="cu-overview">
+                <div class="cu-ov-inner">
+                  <!-- Clean Hero + Inline Trace Bar -->
+                  <div class="cu-ov-hero">
+                    <div class="cu-ov-hero-text">
+                      <h1 id="cu-ov-repo-name" class="cu-ov-repo-name">Overview</h1>
+                      <p id="cu-repo-summary" class="cu-ov-repo-sub"></p>
+                    </div>
+                    <div id="cu-ov-langs" class="cu-ov-langs"></div>
+                  </div>
 
-        <div class="rv-header-right">
-          <!-- Mobile / narrow chapter picker -->
-          <select id="rv-narrow-nav" class="rv-narrow-nav" aria-label="Jump to section" hidden></select>
+                  <div class="cu-trace-bar" id="cu-trace-bar">
+                    <svg class="cu-trace-bar-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 7M7.5 12.8 16.5 17"/></svg>
+                    <input id="cu-ask-input" class="cu-trace-bar-input" type="text" placeholder="Trace any flow in this codebase (e.g. how a PR review submits to GitHub)…" autocomplete="off">
+                    <button type="button" id="cu-ask-send" class="cu-btn-primary cu-trace-bar-btn">Trace</button>
+                  </div>
+                  <div id="cu-trace-nudge" class="cu-trace-nudge" role="alert" hidden>
+                    <div class="cu-trace-nudge-msg">Enter what you want to trace, or pick an example:</div>
+                    <div id="cu-trace-examples" class="cu-trace-examples"></div>
+                  </div>
 
-          <div class="rv-lens-switch" role="group" aria-label="Review lens">
-            <button type="button" class="rv-lens-btn active" data-lens="guided" title="Guided Story order (g)">Guided</button>
-            <button type="button" class="rv-lens-btn" data-lens="risk" title="Sorted by risk & edge cases">Risk</button>
-            <button type="button" class="rv-lens-btn" data-lens="files" title="All files list (f)">Files</button>
-          </div>
+                  <!-- Clean-repo Code Exploration strip (shown only when there are no active changes) -->
+                  <section id="cu-ov-explore" class="cu-ov-section" hidden>
+                    <div class="cu-explore-card">
+                      <div class="cu-explore-info">
+                        <div class="cu-wt-cta-kicker">WORKING TREE CLEAN</div>
+                        <h2>Explore this codebase</h2>
+                        <p>Jump straight into files, search across the repo, or follow the guided reading path below.</p>
+                      </div>
+                      <div class="cu-explore-acts">
+                        <button type="button" id="cu-exp-files" class="cu-btn-secondary" title="Quick open any file ({Mod+P})">Find file <kbd data-caps="Mod+P"></kbd></button>
+                        <button type="button" id="cu-exp-search" class="cu-btn-secondary" title="Search across all files ({Mod+Shift+F})">Search code <kbd data-caps="Mod+Shift+F"></kbd></button>
+                        <button type="button" id="cu-exp-browse" class="cu-btn-primary" title="Open the main entrypoint and file explorer">Browse code →</button>
+                      </div>
+                    </div>
+                    <div id="cu-ov-reading-path" class="cu-ov-rpath" hidden></div>
+                  </section>
 
-          <div class="rv-diff-toggle" role="group" aria-label="Diff layout">
-            <button type="button" id="rv-diff-unified" class="rv-diff-btn active" data-diff-mode="unified" title="Unified diff (v)">Unified</button>
-            <button type="button" id="rv-diff-split" class="rv-diff-btn" data-diff-mode="split" title="Side-by-side split diff (v)">Split</button>
-          </div>
+                  <!-- Active Changes (human-scannable list + explicit Walkthrough CTA) -->
+                  <section id="cu-ov-changes" class="cu-ov-section" hidden>
+                    <div class="cu-wt-cta">
+                      <div class="cu-wt-cta-info">
+                        <div class="cu-wt-cta-kicker" id="cu-wt-cta-kicker">Uncommitted changes</div>
+                        <h2 id="cu-wt-cta-title">Uncommitted changes</h2>
+                        <p id="cu-wt-cta-sub">Click any file below to inspect its diff, or build a guided walkthrough of behavioral changes and risks.</p>
+                      </div>
+                      <div class="cu-wt-cta-act">
+                        <div class="cu-wt-cta-btns">
+                          <button type="button" id="cu-blind-commit" class="cu-btn-secondary" title="Stage all changes, generate a commit message with AI, commit, and push immediately">Blind Commit &amp; Push</button>
+                          <button type="button" id="cu-start-walkthrough" class="cu-btn-primary">Build walkthrough</button>
+                        </div>
+                        <a id="cu-commit-instructions" class="cu-commit-instr-link" href="#" role="button" title="Configure commit message instructions for AI in Settings">commit instructions</a>
+                      </div>
+                    </div>
+                    <div id="cu-ov-changed-list" class="cu-ov-changed-table"></div>
+                  </section>
 
-          <button type="button" id="btn-rv-audit-drawer" class="rv-audit-btn" title="Toggle AI Audit Inspector (a)" aria-expanded="false">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M16 14a4 4 0 0 1 4 4v2H4v-2a4 4 0 0 1 4-4h8z"/></svg>
-            <span>AI Audit</span>
-            <span id="review-stages-count-badge" class="rv-audit-badge">4</span>
-          </button>
+                  <!-- 2-Column Comprehension Layout: Start Reading + Architecture -->
+                  <div class="cu-ov-two-col">
+                    <section id="cu-ov-arch" class="cu-ov-section">
+                      <div class="cu-wt-sec-label">Start reading</div>
+                      <div id="cu-ov-entrypoints" class="cu-ov-stack"></div>
+                    </section>
 
-          <button type="button" id="btn-refresh-walkthrough" class="mini rv-icon-btn" title="Refresh diff & analysis" aria-label="Refresh">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-          </button>
-        </div>
-      </header>
-
-      <!-- Main 3-Zone Workspace Body -->
-      <div id="rv-body" class="rv-body">
-        <!-- Zone 1: Left Story Map Rail -->
-        <aside id="rv-rail" class="rv-rail" aria-label="Review Story Map">
-          <div id="rv-rail-content" class="rv-rail-content">
-            <div class="rv-empty-rail">Loading chapters...</div>
-          </div>
-          <div class="rv-rail-foot">
-            <span class="rv-kbd-hint"><kbd>j</kbd>/<kbd>k</kbd> file</span>
-            <span class="rv-kbd-hint"><kbd>[</kbd>/<kbd>]</kbd> chapter</span>
-            <span class="rv-kbd-hint"><kbd>r</kbd> reviewed</span>
-          </div>
-        </aside>
-
-        <!-- Zone 2: Center Contextual Diff & Overview Canvas -->
-        <main id="rv-canvas" class="rv-canvas" tabindex="-1">
-          <div id="rv-canvas-inner" class="rv-canvas-inner">
-            <div class="review-empty-state"><div class="review-spinner"></div><p>Analyzing changes...</p></div>
-          </div>
-        </main>
-
-        <!-- Zone 3: On-Demand Right Inspector Drawer (Folded AI Audit Workflow) -->
-        <aside id="rv-drawer" class="rv-drawer" aria-label="AI Audit Inspector" hidden>
-          <div class="rv-drawer-head">
-            <div class="rv-drawer-title-wrap">
-              <span class="rv-drawer-title">AI Audit</span>
-              <span id="review-workflow-name" class="rv-drawer-sub">PR Review Workflow</span>
-            </div>
-            <div class="rv-drawer-actions">
-              <button id="btn-run-review-flow" class="rv-run-btn" title="Run all AI audit stages">
-                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                <span id="btn-run-review-label">Run</span>
-              </button>
-              <button id="btn-stop-review-flow" class="rv-stop-btn" title="Stop running audit" hidden>
-                <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-                <span>Stop</span>
-              </button>
-              <button id="btn-add-review-stage" class="mini" title="Add audit stage" aria-label="Add audit stage">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              </button>
-              <button id="btn-review-settings" class="mini" title="Configure audit stages" aria-label="Configure audit stages">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              </button>
-              <button id="btn-rv-drawer-close" class="mini" title="Close AI Audit (Esc)" aria-label="Close AI Audit">&times;</button>
-            </div>
-          </div>
-
-          <!-- Stale Analysis Banner (shown when commit or diff base changed since last run) -->
-          <div id="rv-stale-banner" class="rv-stale-banner" role="status" hidden>
-            <div class="rv-stale-text">
-              <strong>Analysis is stale</strong>
-              <span id="rv-stale-reason">Commit changed since this analysis ran.</span>
-            </div>
-            <button type="button" id="btn-rerun-stale-audit" class="rv-stale-rerun-btn" title="Rerun all AI audit stages on the latest commit">Rerun Analysis</button>
-          </div>
-
-          <!-- Compact Stage Selector Strip -->
-          <div id="review-stages-container" class="rv-drawer-stages"></div>
-
-          <!-- Active Stage Conversation -->
-          <section id="review-stage-main" class="rv-drawer-stage-main">
-            <header class="rv-drawer-stage-head">
-              <div class="rv-drawer-stage-info">
-                <span id="review-stage-badge" class="review-stage-badge">Stage 1</span>
-                <h3 id="review-stage-title" class="rv-drawer-stage-title">What this PR does</h3>
-              </div>
-              <div class="rv-drawer-stage-actions">
-                <span id="review-stage-status-tag" class="review-status-tag">Pending</span>
-                <button id="btn-edit-stage-inline" class="mini" title="Edit stage prompt" aria-label="Edit stage">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                </button>
-                <button id="btn-rerun-stage" class="mini" title="Re-run this stage" aria-label="Re-run stage">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                </button>
-              </div>
-            </header>
-
-            <div id="review-question-banner" class="rv-drawer-question">
-              <span id="review-question-text" class="review-question-text"></span>
-              <button id="btn-quick-edit-q" class="mini" title="Edit Question" aria-label="Edit Question">
-                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              </button>
-            </div>
-
-            <!-- Inline Stage Editor -->
-            <div id="review-stage-inline-editor" class="review-stage-inline-editor" hidden>
-              <div class="review-inline-edit-row">
-                <label>Stage Title</label>
-                <input type="text" id="inline-edit-stage-title" class="review-inline-input" placeholder="e.g. Performance Impact">
-              </div>
-              <div class="review-inline-edit-row">
-                <label>Review Question</label>
-                <textarea id="inline-edit-stage-q" class="review-inline-textarea" rows="2" placeholder="e.g. Are there any performance bottlenecks?"></textarea>
-              </div>
-              <div class="review-inline-edit-row">
-                <label>AI Prompt Instructions</label>
-                <textarea id="inline-edit-stage-prompt" class="review-inline-textarea" rows="3" placeholder="Detailed instructions for the AI reviewer..."></textarea>
-              </div>
-              <div class="review-inline-edit-actions">
-                <button id="btn-save-stage-inline" class="footer-btn primary">Save</button>
-                <button id="btn-cancel-stage-inline" class="footer-btn">Cancel</button>
-              </div>
-            </div>
-
-            <!-- Transcript -->
-            <div id="review-thread-msgs" class="review-thread-msgs thr-msgs"></div>
-
-            <!-- Follow-up Composer -->
-            <div class="review-compose-wrap">
-              <div class="review-compose-inner">
-                <textarea id="review-compose-input" class="agent-input review-input" rows="2" spellcheck="false" autocomplete="off" placeholder="Ask a follow-up question..."></textarea>
-                <div class="review-compose-foot">
-                  <span class="agent-hint">Enter to send</span>
-                  <button id="review-compose-send" class="agent-send review-send-btn">Send</button>
+                    <section id="cu-ov-mods-sec" class="cu-ov-section">
+                      <div class="cu-wt-sec-label">Architecture</div>
+                      <div id="cu-ov-modules" class="cu-ov-stack"></div>
+                    </section>
+                  </div>
                 </div>
               </div>
+
+              <div id="cu-tracing" class="cu-tracing" hidden></div>
+              <div id="cu-walkthrough" class="cu-walkthrough" hidden></div>
+              <div id="cu-flow-viewport" class="cu-flow-viewport" hidden></div>
+              <div id="cu-canvas-toolbar" class="cu-canvas-toolbar" hidden>
+                <button type="button" id="cu-toggle-compact" class="cu-tb-btn" aria-pressed="false" title="Collapse or expand all pseudocode (P)">Hide pseudocode</button>
+                <span class="cu-tb-sep"></span>
+                <button type="button" id="cu-zoom-out" class="cu-tb-btn" title="Zoom out" aria-label="Zoom out">−</button>
+                <button type="button" id="cu-zoom-fit" class="cu-tb-btn" title="Fit entire flow to screen">Fit to screen</button>
+                <button type="button" id="cu-zoom-in" class="cu-tb-btn" title="Zoom in" aria-label="Zoom in">+</button>
+              </div>
             </div>
-          </section>
-        </aside>
-      </div>
-    </div>
-
-    <!-- Code Understanding Mode Workspace -->
-    <div id="understanding-view" class="understanding-view" hidden>
-      <header class="cu-header">
-        <div class="cu-header-left">
-          <span class="cu-title">Code Understanding</span>
-          <span id="cu-scope-subtitle" class="cu-subtitle">Explore how this codebase fits together</span>
-        </div>
-        <div class="cu-header-right">
-          <div class="rv-lens-switch" role="group" aria-label="Understanding scope">
-            <button type="button" class="cu-scope-btn active" data-cu-scope="codebase" title="Understand the whole codebase">Whole Codebase</button>
-            <button type="button" class="cu-scope-btn" data-cu-scope="changes" title="Understand current PR or local changes">PR / Changes</button>
+            <aside id="cu-peek" class="cu-peek" hidden>
+              <header class="cu-peek-head">
+                <div class="cu-peek-title-wrap">
+                  <span id="cu-peek-badge" class="cu-peek-badge" hidden></span>
+                  <span id="cu-peek-file" class="cu-peek-file"></span>
+                  <span id="cu-peek-verify" class="cu-peek-verify" hidden></span>
+                </div>
+                <div class="cu-peek-actions">
+                  <div id="cu-peek-mode" class="cu-peek-mode" role="group" aria-label="Peek mode" hidden>
+                    <button type="button" data-peek-mode="diff" class="active">Diff</button>
+                    <button type="button" data-peek-mode="source">Source</button>
+                  </div>
+                  <button type="button" id="cu-peek-open" class="cu-peek-open-btn" title="Open full file in Read mode">Open in Read ↗</button>
+                  <button type="button" id="cu-peek-close" class="mini" title="Close Code Peek ({Esc})" aria-label="Close Code Peek">×</button>
+                </div>
+              </header>
+              <div id="cu-peek-delta" class="cu-peek-delta" hidden></div>
+              <div id="cu-peek-body" class="cu-peek-body"></div>
+            </aside>
           </div>
-          <button type="button" id="btn-refresh-understanding" class="mini rv-icon-btn" title="Refresh code map" aria-label="Refresh code map">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-          </button>
-        </div>
-      </header>
-      <div id="cu-body" class="cu-body">
-        <div id="cu-content" class="cu-content">
-          <div class="review-empty-state"><div class="review-spinner"></div><p>Mapping codebase...</p></div>
+
+          <!-- Optional prose follow-up note (when a follow-up answers without redrawing the graph) -->
+          <div id="cu-prose-note" class="cu-prose-note" hidden>
+            <div id="cu-prose-body" class="cu-prose-body"></div>
+            <button type="button" id="cu-prose-close" class="mini" title="Dismiss" aria-label="Dismiss">×</button>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- Floating Jump Return Pill (shown in Code Mode when jumped from a review link) -->
-    <div id="review-return-pill" class="review-return-pill" hidden>
-      <span class="review-return-icon">&#8617;</span>
-      <span id="review-return-label">Viewing from Review</span>
-      <button id="btn-return-to-review" class="review-return-btn" title="Return to Review Mode ({Mod+Shift+V})">
-        Back to Review <kbd data-caps="Mod+Shift+V">Mod+Shift+V</kbd>
-      </button>
-      <button id="btn-dismiss-review-return" class="review-return-close" title="Dismiss">&times;</button>
+    <!-- PR CI Checks Popover (anchored under #pr-ci-pill) -->
+    <div id="pr-ci-popover" class="pr-popover pr-ci-popover" hidden>
+      <div class="pr-popover-head">
+        <span class="pr-popover-title">CI Checks</span>
+        <span id="pr-ci-pop-summary" class="pr-ci-pop-summary"></span>
+        <button id="pr-ci-refresh" class="mini" type="button" title="Refresh CI checks">↻</button>
+        <button id="pr-ci-close" class="mini" type="button" title="Close">&times;</button>
+      </div>
+      <div id="pr-ci-list" class="pr-ci-list"></div>
     </div>
 
-    <!-- PR review bar: shown only when this session is `px0 pr ...` (web/src/pr.js) -->
-    <div id="pr-bar" class="pr-bar" hidden>
+    <!-- PR Description Popover (anchored under #pr-top-title-btn) -->
+    <div id="pr-desc-popover" class="pr-popover pr-desc-popover" hidden>
+      <div class="pr-popover-head">
+        <span id="pr-desc-heading" class="pr-popover-title">Pull Request</span>
+        <a id="pr-desc-ext" class="pr-desc-ext" target="_blank" rel="noopener noreferrer">Open on Forge ↗</a>
+        <button id="pr-desc-close" class="mini" type="button" title="Close">&times;</button>
+      </div>
+      <div id="pr-desc-meta" class="pr-desc-meta"></div>
+      <article id="pr-desc-body" class="pr-desc-body md"></article>
+    </div>
+
+    <!-- PR review popover: opened via the top Review button (web/src/pr.js) -->
+    <div id="pr-bar" class="pr-bar pr-popover-panel" hidden>
       <div class="pr-bar-row">
         <a id="pr-link" class="pr-link" target="_blank" rel="noopener noreferrer" >
           <span id="pr-badge" class="pr-badge"></span>
@@ -646,6 +599,7 @@
         <button class="footer-btn" data-sel="copy-markdown" title="Copy raw Markdown" hidden><span class="footer-btn-label">Copy Raw Markdown</span><kbd class="footer-kbd" data-keys="Alt+M"></kbd></button>
         <button class="footer-btn" data-sel="copy-ref" title="Copy file and line reference ({Alt+C})"><span class="footer-btn-label">Copy Ref</span><kbd class="footer-kbd" data-keys="Alt+C"></kbd></button>
         <button class="footer-btn" data-sel="copy-agent" title="Copy snippet with file path and line numbers ({Alt+A})"><span class="footer-btn-label">Copy with Context</span><kbd class="footer-kbd" data-keys="Alt+A"></kbd></button>
+        <button class="footer-btn" data-sel="understand" title="Understand this selection as pseudocode ({Alt+P})"><span class="footer-btn-label">Pseudocode</span><kbd class="footer-kbd" data-keys="Alt+P"></kbd></button>
         <button class="footer-btn" data-sel="thread" title="Start a thread on this selection ({Alt+T})"><span class="footer-btn-label">Thread</span><kbd class="footer-kbd" data-keys="Alt+T"></kbd></button>
         <button class="footer-btn" data-sel="agent-edit" title="Edit this selection inline ({Alt+E})"><span class="footer-btn-label">Edit Inline</span><kbd class="footer-kbd" data-keys="Alt+E"></kbd></button>
       </div>
@@ -1025,64 +979,6 @@
         <img id="lb-img" src="" alt="">
       </div>
     </div>
-  </div>
-</div>
-
-<!-- Modal Dialog for Configuring Review Workflow -->
-<div id="review-config-dialog" class="modal-overlay" hidden>
-  <div class="settings-dialog review-config-dialog-box" role="dialog" aria-modal="true" aria-labelledby="review-config-title">
-    <header class="settings-header">
-      <div class="settings-title-group">
-        <h2 id="review-config-title">Configure Review Workflow</h2>
-        <span class="settings-path-badge">.px0/workflows.json</span>
-      </div>
-      <div class="settings-header-actions">
-        <button id="review-config-close" class="mini settings-close-btn" title="Close (Esc)">&#10005;</button>
-      </div>
-    </header>
-    <div class="review-config-body">
-      <div class="review-config-field">
-        <label>Workflow Name</label>
-        <input type="text" id="review-config-wf-name" placeholder="e.g. Standard PR Review">
-      </div>
-      <div class="review-config-stages-head">Stages Pipeline</div>
-      <div id="review-config-stages" class="review-config-stages"></div>
-    </div>
-    <footer class="settings-foot">
-      <button id="review-config-save" class="footer-btn pr-btn-merge">Save Workflow</button>
-    </footer>
-  </div>
-</div>
-
-<!-- Modal Dialog for Adding a New Review Stage -->
-<div id="review-add-stage-modal" class="modal-overlay" hidden>
-  <div class="settings-dialog review-add-stage-dialog-box" role="dialog" aria-modal="true" aria-labelledby="add-stage-title">
-    <header class="settings-header">
-      <div class="settings-title-group">
-        <h2 id="add-stage-title">Add Review Stage</h2>
-      </div>
-      <div class="settings-header-actions">
-        <button id="add-stage-close" class="mini settings-close-btn" title="Close (Esc)">&#10005;</button>
-      </div>
-    </header>
-    <div class="review-config-body">
-      <div class="review-config-field">
-        <label>Stage Title</label>
-        <input type="text" id="add-stage-title-input" placeholder="e.g. Security & Permissions">
-      </div>
-      <div class="review-config-field">
-        <label>Review Question</label>
-        <input type="text" id="add-stage-q-input" placeholder="e.g. Does this PR introduce any auth or injection risks?">
-      </div>
-      <div class="review-config-field">
-        <label>Detailed AI Prompt</label>
-        <textarea rows="3" id="add-stage-prompt-input" placeholder="Detailed instructions for the AI reviewer..."></textarea>
-      </div>
-    </div>
-    <footer class="settings-foot">
-      <button id="add-stage-cancel" class="footer-btn">Cancel</button>
-      <button id="add-stage-submit" class="footer-btn pr-btn-merge">Add Stage</button>
-    </footer>
   </div>
 </div>
 

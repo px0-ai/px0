@@ -32,7 +32,7 @@ import { initPRScope } from './prscope.js';
 import { initEditView } from './editview.js';
 import { initNewItem } from './newitem.js';
 import { initTips, startTipsAsync } from './tips.js';
-import { initReviewFlow, setMode, refreshReviewWorkspace, updateReviewModeVisibility } from './reviewflow.js';
+import { initModes, setMode } from './modes.js';
 
 // Initialize all subsystems
 initRenderer();
@@ -40,7 +40,7 @@ initTabs();
 initEditView();
 initNewItem();
 initTips();
-initReviewFlow();
+initModes();
 initCursor();
 initHover();
 initSelectionBar();
@@ -98,7 +98,6 @@ initPRScope();
   if (S.meta.metrics) updateMetricsDisplay(S.meta.metrics);
   refreshLspMenu();
   updateSidebarToggleState();
-  updateReviewModeVisibility();
   syncGitPanelMeta();
   applyAgentMeta();
   initPR();
@@ -139,7 +138,6 @@ initPRScope();
     // still belongs in Git view, which is the only place they are listed.
     await refreshUnpushed();
     const showGit = hasGitView();
-    updateReviewModeVisibility();
     await setSidebarMode(showGit ? 'git' : 'files', { expandDirty: showGit });
     return !!(S.meta?.git && ((S.meta.gitChanges > 0) || S.meta?.pr));
   };
@@ -169,12 +167,8 @@ initPRScope();
       window.history.replaceState({}, '', cleanUrl);
     } catch {}
   } else {
-    if (hasGitChanges) await selectChangedFileTab();
-    // In PR review sessions, land directly in the dedicated full-screen Review Mode
-    // unless the user explicitly requested a file via ?path=... or ?mode=code.
-    if (S.meta?.pr && params.get('mode') !== 'code') {
-      setMode('review');
-    }
+    // Land on the unified pinned Overview tab (instant architecture + active changes).
+    setMode('understanding');
   }
 
   if (inGitMode()) {
@@ -200,7 +194,6 @@ initPRScope();
           clearInterval(timer);
           S.meta = m;
           updateSidebarToggleState();
-          updateReviewModeVisibility();
           syncGitPanelMeta();
           updateStatus();
           setAutoRevealSuppressed(true);
@@ -209,7 +202,6 @@ initPRScope();
           if (!initialPath) {
             hasGitChanges = await applyGitSidebarState();
             if (hasGitChanges) await selectChangedFileTab();
-            refreshReviewWorkspace();
             if (inGitMode()) {
               await expandDirtyDirs();
               const activeDoc = S.tabs[S.active];

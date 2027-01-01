@@ -17,11 +17,15 @@ import { layout, render } from './renderer.js';
 import { initPRMerge, refreshMergeStatus, reviewGate } from './prmerge.js';
 import { openForgeConnect } from './forgeconnect.js';
 import { on } from './bus.js';
+import { queueUnderstandingPrompt } from './understanding.js';
+import { setMode } from './modes.js';
 
-let meta = null;      // this session's PR info: {number, title, base, head, writeAccess, readOnly}
+let meta = null;      // this session's PR info: {number, title, body, bodyHtml, base, head, writeAccess, readOnly}
 let comments = [];    // draft comments known to the server
 let issueComments = [];   // top-level PR conversation comments, already posted (fetched read-only)
 let reviewComments = [];  // inline diff-line comments, already posted (fetched read-only) -- may include replies
+let checksData = null;    // latest PRChecksSummary from /api/pr/checks
+let checksPollTimer = 0;
 
 const prBar = () => $('#pr-bar');
 const list = () => $('#pr-comment-list');
@@ -38,6 +42,7 @@ export function initPR() {
   setPRSyncHandler(renderMarkersForActiveDoc);
   injectFooterButton();
   wireBarButtons();
+  wireTopStripPopovers();
   wireCommentsPanel();
   renderBar();
   initPRMerge({ meta: () => meta, onMerged: refreshPRMeta, onChange: renderBar });
@@ -45,6 +50,8 @@ export function initPR() {
   on('forge:connected', refreshPRMeta);
   refreshComments();
   refreshExistingComments();
+  refreshChecks();
+  startChecksPolling();
 }
 
 // Re-fetches PR metadata and comments after an external change to the
@@ -66,6 +73,191 @@ export async function refreshPRMeta() {
   await refreshExistingComments();
   await refreshComments();
   await refreshMergeStatus();
+  await refreshChecks();
+}
+
+function startChecksPolling() {
+  if (checksPollTimer) clearInterval(checksPollTimer);
+  checksPollTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (!meta || meta.merged) return;
+    refreshChecks();
+  }, 30000);
+}
+
+export async function refreshChecks() {
+  if (!meta) return;
+  try {
+    checksData = await api('/api/pr/checks');
+    renderChecksPill();
+    renderChecksPopover();
+  } catch {
+    // Best-effort: keep last known check state
+  }
+}
+
+function renderChecksPill() {
+  const pill = $('#pr-ci-pill');
+  const dot = $('#pr-ci-dot');
+  const label = $('#pr-ci-label');
+  if (!pill || !dot || !label) return;
+  if (!checksData) {
+    pill.hidden = true;
+    return;
+  }
+  pill.hidden = false;
+  pill.dataset.state = checksData.state || 'neutral';
+  if (checksData.total === 0) {
+    label.textContent = 'No checks';
+  } else if (checksData.failed > 0) {
+    label.textContent = `${checksData.failed} failed · ${checksData.passed}/${checksData.total}`;
+  } else if (checksData.pending > 0) {
+    label.textContent = `${checksData.pending} running · ${checksData.passed}/${checksData.total}`;
+  } else {
+    label.textContent = `${checksData.passed}/${checksData.total} checks`;
+  }
+}
+
+function formatCheckDuration(start, end) {
+  if (!start || !end) return '';
+  const ms = Date.parse(end) - Date.parse(start);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${s % 60}s`;
+}
+
+function renderChecksPopover() {
+  const listEl = $('#pr-ci-list');
+  const sumEl = $('#pr-ci-pop-summary');
+  if (!listEl) return;
+  if (!checksData) {
+    listEl.innerHTML = '<div class="pr-ci-empty">Loading CI checks…</div>';
+    return;
+  }
+  if (sumEl) {
+    sumEl.textContent = checksData.total
+      ? `${checksData.passed} passed · ${checksData.failed} failed · ${checksData.pending} running`
+      : 'No checks reported';
+  }
+  const checks = checksData.checks || [];
+  if (!checks.length) {
+    listEl.innerHTML = '<div class="pr-ci-empty">No CI checks found for this commit yet.</div>';
+    return;
+  }
+  listEl.innerHTML = checks.map((c, idx) => {
+    const isFail = c.conclusion === 'failure' || c.conclusion === 'timed_out' || c.conclusion === 'cancelled';
+    const isPend = c.status !== 'completed' || c.conclusion === 'pending' || !c.conclusion;
+    const isPass = c.conclusion === 'success';
+    const icon = isFail ? '✗' : isPend ? '◌' : isPass ? '✓' : '–';
+    const stateCls = isFail ? 'is-fail' : isPend ? 'is-pend' : isPass ? 'is-pass' : 'is-skip';
+    const dur = formatCheckDuration(c.startedAt, c.completedAt);
+    const metaLine = [c.app, dur].filter(Boolean).join(' · ');
+    const snippet = c.summary || c.details || '';
+    return `
+      <div class="pr-ci-item ${stateCls}">
+        <div class="pr-ci-row">
+          <span class="pr-ci-icon">${icon}</span>
+          <div class="pr-ci-info">
+            <div class="pr-ci-name" title="${esc(c.name)}">${esc(c.name)}</div>
+            ${metaLine ? `<div class="pr-ci-meta">${esc(metaLine)}</div>` : ''}
+          </div>
+          <div class="pr-ci-acts">
+            ${isFail ? `<button type="button" class="pr-ci-trace-btn" data-ci-trace="${idx}" title="Trace why this check failed in Understand mode">Understand</button>` : ''}
+            ${c.url ? `<a class="pr-ci-ext" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer" title="Open check on forge">↗</a>` : ''}
+          </div>
+        </div>
+        ${isFail && snippet ? `<pre class="pr-ci-out">${esc(snippet)}</pre>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  listEl.querySelectorAll('[data-ci-trace]').forEach(btn => {
+    btn.onclick = () => {
+      const c = checks[parseInt(btn.dataset.ciTrace, 10)];
+      if (!c) return;
+      closeAllPRPopovers();
+      const extra = c.summary ? `\n\nCheck failure summary:\n${c.summary.slice(0, 600)}` : '';
+      queueUnderstandingPrompt(`Trace why CI check "${c.name}" failed on PR #${meta.number} and show the code path responsible.${extra}`, 'changes');
+      setMode('understanding');
+    };
+  });
+}
+
+function closeAllPRPopovers(except = null) {
+  for (const id of ['#pr-ci-popover', '#pr-desc-popover', '#pr-bar']) {
+    if (id === except) continue;
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+}
+
+function positionPopover(pop, anchor) {
+  if (!pop || !anchor) return;
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = (r.bottom + 6) + 'px';
+  const maxLeft = Math.max(12, window.innerWidth - Math.min(540, pop.offsetWidth || 420) - 12);
+  pop.style.left = Math.min(Math.max(12, r.left), maxLeft) + 'px';
+}
+
+function wireTopStripPopovers() {
+  const ciBtn = $('#pr-ci-pill');
+  const ciPop = $('#pr-ci-popover');
+  ciBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = ciPop?.hidden;
+    closeAllPRPopovers(opening ? '#pr-ci-popover' : null);
+    if (opening && ciPop) {
+      ciPop.hidden = false;
+      positionPopover(ciPop, ciBtn);
+      refreshChecks();
+    }
+  });
+  $('#pr-ci-refresh')?.addEventListener('click', () => refreshChecks());
+  $('#pr-ci-close')?.addEventListener('click', () => { if (ciPop) ciPop.hidden = true; });
+
+  const titleBtn = $('#pr-top-title-btn');
+  const descPop = $('#pr-desc-popover');
+  titleBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = descPop?.hidden;
+    closeAllPRPopovers(opening ? '#pr-desc-popover' : null);
+    if (opening && descPop) {
+      descPop.hidden = false;
+      positionPopover(descPop, titleBtn);
+    }
+  });
+  $('#pr-desc-close')?.addEventListener('click', () => { if (descPop) descPop.hidden = true; });
+
+  const reviewBtn = $('#pr-top-review-btn');
+  const bar = prBar();
+  reviewBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = bar?.hidden;
+    closeAllPRPopovers(opening ? '#pr-bar' : null);
+    if (opening && bar) {
+      bar.hidden = false;
+      positionPopover(bar, reviewBtn);
+    }
+  });
+
+  const cmtBtn = $('#pr-top-comments-btn');
+  cmtBtn?.addEventListener('click', () => {
+    const panel = $('#pr-comments-panel');
+    if (!panel) return;
+    panel.hidden = false;
+    panel.classList.toggle('collapsed');
+    layout(); render();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#pr-ci-popover, #pr-ci-pill, #pr-desc-popover, #pr-top-title-btn, #pr-bar, #pr-top-review-btn, #pr-merge-menu')) return;
+    closeAllPRPopovers();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllPRPopovers();
+  });
 }
 
 function fmtTime(iso) {
@@ -107,7 +299,44 @@ async function refreshComments() {
 function renderBar() {
   const b = prBar();
   if (!b || !meta) return;
-  b.hidden = false;
+  // Top PR strip is always visible in PR mode; #pr-bar opens cleanly as a popover from Review ▾.
+  const strip = $('#pr-top-strip');
+  if (strip) strip.hidden = false;
+  const topNum = $('#pr-top-num');
+  if (topNum) topNum.textContent = '#' + meta.number;
+  const topTitle = $('#pr-top-title');
+  if (topTitle) {
+    topTitle.textContent = meta.title;
+    topTitle.title = meta.title;
+  }
+  const topMerged = $('#pr-top-merged');
+  if (topMerged) topMerged.hidden = !meta.merged;
+  const totalComments = (issueComments?.length || 0) + (reviewComments?.length || 0) + (comments?.length || 0);
+  const topCmtCount = $('#pr-top-comments-count');
+  if (topCmtCount) topCmtCount.textContent = String(totalComments);
+  const draftDot = $('#pr-top-draft-dot');
+  if (draftDot) {
+    draftDot.hidden = !comments.length;
+    draftDot.textContent = comments.length ? String(comments.length) : '';
+  }
+
+  // PR Description popover contents
+  const descHead = $('#pr-desc-heading');
+  if (descHead) descHead.textContent = `#${meta.number} ${meta.title}`;
+  const descExt = $('#pr-desc-ext');
+  if (descExt) {
+    descExt.href = meta.url || '#';
+    descExt.textContent = `Open on ${forgeInfo().label} ↗`;
+  }
+  const descMeta = $('#pr-desc-meta');
+  if (descMeta) {
+    descMeta.textContent = `${meta.author ? '@' + meta.author + ' · ' : ''}${meta.base} ← ${meta.head}`;
+  }
+  const descBody = $('#pr-desc-body');
+  if (descBody) {
+    descBody.innerHTML = meta.bodyHtml || '<p class="pr-desc-empty">No description provided.</p>';
+  }
+
   $('#pr-badge').textContent = '#' + meta.number;
   const forge = forgeInfo();
   const link = $('#pr-link');
