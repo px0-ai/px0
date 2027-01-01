@@ -3888,9 +3888,13 @@ body.hide-git-gutter .g-git, body.hide-git-gutter [class*="git-"] { display: non
   background: var(--on-accent);
 }
 
-/* Unified tab bar stays visible across Overview, Walkthroughs, Flows, and File tabs */
-body.in-understanding-mode #side,
-body.in-understanding-mode #resizer,
+/* Shared #side shell stays fixed across landing & file tabs — only swap its inner body */
+body.in-understanding-mode #side > .panel-head,
+body.in-understanding-mode #scope-bar,
+body.in-understanding-mode #tree,
+body.in-understanding-mode #unpushed,
+body.in-understanding-mode #git-panel,
+body:not(.in-understanding-mode) #cu-thread-rail,
 body.in-understanding-mode #editor,
 body.in-understanding-mode #pr-bar,
 body.in-understanding-mode #md-switch,
@@ -4664,14 +4668,13 @@ body.in-understanding-mode .understanding-view {
 }
 
 .cu-thread-rail {
-  width: 248px;
-  flex: none;
+  width: 100%;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  background: var(--bg2);
-  border-right: 1px solid var(--line);
+  background: transparent;
+  border-right: 0;
   min-height: 0;
-  transition: width 0.16s ease, opacity 0.16s ease;
 }
 .cu-thread-rail.collapsed {
   width: 0;
@@ -6777,16 +6780,11 @@ body.in-understanding-mode .understanding-view {
   text-decoration: underline;
 }
 
-/* px0 logo inside the pinned workspace tab */
+/* px0 logo inside the pinned workspace tab (uses global .logo-dark / .logo-light theme rules) */
 .tab-px0-logo {
   height: 12px;
   width: auto;
-  display: block;
   flex: none;
-}
-:root[data-scheme="light"] .tab-px0-logo.logo-dark,
-:root:not([data-scheme="light"]) .tab-px0-logo.logo-light {
-  display: none;
 }
 
 /* Empty Trace validation nudge & clickable examples */

@@ -212,6 +212,16 @@
         </div>
       </div>
     </div>
+    <!-- History rail (shown inside the shared #side shell when on the px0 landing/Understand tab) -->
+    <div id="cu-thread-rail" class="cu-thread-rail">
+      <div class="cu-rail-sec">
+        <span>History</span>
+        <button id="btn-toggle-side" class="mini" type="button" title="Hide sidebar ({Mod+B})" aria-label="Hide sidebar">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+      <div id="cu-thread-list" class="cu-thread-list"></div>
+    </div>
     <footer class="side-foot">
       <a class="side-logo" href="https://px0.ai" target="_blank" rel="noopener" title="px0.ai">
         <img class="logo-dark" src="https://px0.ai/logo/px0-logo-dark.png" alt="px0" width="35" height="13">
@@ -339,15 +349,6 @@
     <!-- Understand Workspace: Instant Architecture & Changes Overview + Deep-Dive Walkthroughs & Flows -->
     <div id="understanding-view" class="understanding-view">
       <div id="cu-workspace" class="cu-workspace">
-        <aside id="cu-thread-rail" class="cu-thread-rail">
-          <div class="cu-rail-sec">
-            <span>History</span>
-            <button id="btn-toggle-side" class="mini" type="button" title="Hide sidebar ({Mod+B})" aria-label="Hide sidebar">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
-            </button>
-          </div>
-          <div id="cu-thread-list" class="cu-thread-list"></div>
-        </aside>
         <div id="cu-main" class="cu-main">
           <!-- Main Split Area: Overview / Walkthrough / Flow Canvas on left, Code/Diff Peek on right -->
           <div id="cu-flow-wrap" class="cu-flow-wrap">

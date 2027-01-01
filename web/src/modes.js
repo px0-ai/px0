@@ -75,18 +75,10 @@ export function initModes() {
 
   const syncExpandBtn = () => {
     const exp = $('#btn-expand-side');
-    if (!exp) return;
-    const collapsed = currentMode === 'understanding'
-      ? $('#cu-thread-rail')?.classList.contains('collapsed')
-      : document.body.classList.contains('side-hidden');
-    exp.hidden = !collapsed;
+    if (exp) exp.hidden = !document.body.classList.contains('side-hidden');
   };
   const toggleSidebar = () => {
-    if (currentMode === 'understanding') {
-      $('#cu-thread-rail')?.classList.toggle('collapsed');
-    } else {
-      document.body.classList.toggle('side-hidden');
-    }
+    document.body.classList.toggle('side-hidden');
     syncExpandBtn();
   };
   $('#btn-toggle-side')?.addEventListener('click', toggleSidebar);
